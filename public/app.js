@@ -1,0 +1,986 @@
+'use strict';
+const $ = (s) => document.querySelector(s),
+  $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[x],
+  );
+const paths = {
+  calendar: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18',
+  down: 'M6 9l6 6 6-6',
+  up: 'M6 15l6-6 6 6',
+  left: 'M15 6l-6 6 6 6',
+  right: 'M9 6l6 6-6 6',
+  library: 'M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v6H3zM14 15h7v6h-7z',
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.25Q12 12.5 12 14m0 3v.1',
+  gear: 'M9 3l.8-1h4.4l.8 2.6 2.3 1.3 2.6-.6L22 9l-1.8 2v2l1.8 2-2.1 3.7-2.6-.6-2.3 1.3-.8 2.6H9.8L9 19.4l-2.3-1.3-2.6.6L2 15l1.8-2v-2L2 9l2.1-3.7 2.6.6L9 4.6Z M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  undo: 'M9 5 3 11l6 6M4 11h10q7 0 7 8',
+  redo: 'M15 5l6 6-6 6m5-6H10q-7 0-7 8',
+  expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  drag: 'M9 5v7-8a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v5-3a1.5 1.5 0 0 1 3 0v6q0 6-6 6h-3q-3 0-5-3l-4-6q0-3 3-2l3 3',
+  mouse: 'M5 9a7 7 0 0 1 14 0v6a7 7 0 0 1-14 0zM12 6v4',
+  pointer: 'M5 3l15 9-7 1 4 7-3 1.5-4-7L5 20Z',
+  plus: 'M5 12h14M12 5v14',
+  close: 'M6 6l12 12M6 18 18 6',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6',
+  back: 'M10 5l-7 7 7 7M4 12h17',
+  check: 'm4 12 5 5L20 6',
+  pen: 'm4 16 12-12q2-2 4 0t0 4L8 20l-6 2Z M14 6l4 4',
+  copy: 'M8 8h13v13H8zm8-4V3H3v13h1',
+  cut: 'M10 7a4 4 0 1 0-8 0 4 4 0 1 0 8 0m0 10a4 4 0 1 0-8 0 4 4 0 1 0 8 0M9 9l12 12M9 15 21 3',
+  paste: 'M8 5H4v16h16V5h-4M8 3h8v5H8z',
+  delete: 'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
+  cube: 'M12 2 2 7v10l10 5 10-5V7ZM2 7l10 5 10-5M12 12v10',
+  refresh: 'M21 4v6h-6M3 20v-6h6M21 10A9 9 0 0 0 4 7m-1 7a9 9 0 0 0 17 3',
+};
+function icon(k, w = 19) {
+  return `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[k]}"/></svg>`;
+}
+const button = (action, label, ico, cls = '', more = '') =>
+  `<button class="${cls}" data-act="${action}" title="${esc(label)}" aria-label="${esc(label)}" ${more}>${ico ? icon(ico) : ''}${cls.includes('text') ? esc(label) : ''}</button>`;
+const palette = [
+  ['雾蓝', 220, 49, 66],
+  ['青瓷', 168, 33, 58],
+  ['杏橙', 27, 70, 72],
+  ['藤紫', 258, 38, 69],
+  ['玫瑰', 348, 44, 70],
+  ['麦黄', 44, 61, 64],
+  ['湖蓝', 193, 43, 57],
+  ['橄榄', 91, 24, 55],
+  ['石墨', 214, 14, 52],
+];
+const cats = Engine.categories,
+  dataKey = 'interncube-store-v1',
+  demo = samples(),
+  now = Engine.month();
+let db = JSON.parse(localStorage.getItem(dataKey) || 'null') || {
+  cubes: [],
+  jobs: [],
+  cfg: { keywords: '实习', types: [], contacts: [], names: [], followed: '', feeds: '', time: '08:00' },
+  active: 'demo',
+};
+const mkCube = (id, name) => ({ id, name, faces: cats.map(() => []), colors: [0, 1, 2, 3, 4, 5] });
+function addTo(c, j) {
+  for (const f of [...j.types, ...(j.types.length > 1 ? [5] : [])])
+    if (!c.faces[f].includes(j.id)) c.faces[f].push(j.id);
+}
+const monthLabel = (m) => m.replace(/(\d+)-(\d+)/, (_, y, mo) => `${y} 年 ${Number(mo)} 月`);
+function monthly(m) {
+  let c = db.cubes.find((x) => x.id === m);
+  if (!c) {
+    c = mkCube(m, monthLabel(m));
+    db.cubes.push(c);
+  }
+  return c;
+}
+if (!db.cubes.length) {
+  const c = mkCube('demo', monthLabel(now));
+  demo.forEach((j) => addTo(c, j));
+  db.cubes.push(c);
+}
+monthly(now);
+const current = () => db.cubes.find((c) => c.id === db.active) || db.cubes[0];
+const jobs = () => [...db.jobs, ...demo],
+  job = (id) => db.jobs.find((j) => j.id === id) || demo.find((j) => j.id === id);
+let layer = 0,
+  face = 0,
+  selected = '',
+  detail = '',
+  query = '',
+  offset = 0,
+  clip = null,
+  undo = JSON.parse(localStorage.getItem(dataKey + '-undo') || '[]'),
+  redo = JSON.parse(localStorage.getItem(dataKey + '-redo') || '[]'),
+  online = false,
+  status = {},
+  hoverFace = -1;
+const stage = $('#stage'),
+  dialog = $('#dialog'),
+  menu = $('#menu');
+function save() {
+  try {
+    localStorage.removeItem(dataKey + '-undo');
+    localStorage.removeItem(dataKey + '-redo');
+    localStorage.setItem(dataKey, JSON.stringify(db));
+    if (JSON.stringify([undo, redo]).length < 1200000) {
+      localStorage.setItem(dataKey + '-undo', JSON.stringify(undo));
+      localStorage.setItem(dataKey + '-redo', JSON.stringify(redo));
+    }
+  } catch {
+    notify('浏览器空间不足，请导出备份');
+  }
+}
+function checkpoint() {
+  undo.push(JSON.stringify(db));
+  if (undo.length > 30) undo.shift();
+  redo = [];
+}
+function change(fn) {
+  checkpoint();
+  fn();
+  save();
+  render();
+}
+function travel(from, to) {
+  if (!from.length) return;
+  const last = db.active;
+  to.push(JSON.stringify(db));
+  db = JSON.parse(from.pop());
+  clip = null;
+  save();
+  pushConfig();
+  if (last === db.active && layer === 1) render();
+  else home();
+  notify(from === undo ? '已撤销' : '已重做');
+}
+let timer;
+function notify(s) {
+  clearTimeout(timer);
+  $('#toast').textContent = s;
+  $('#toast').classList.add('show');
+  timer = setTimeout(() => $('#toast').classList.remove('show'), 3000);
+}
+function color(f, mode = 'base', j, c = current()) {
+  const [, h, s, l] = palette[c.colors[f]],
+    v = j ? [...String(j.field)].reduce((n, k) => (n * 37 + k.charCodeAt(0)) % 6, 0) : 0;
+  if (mode === 'main')
+    return `hsl(${h} ${Math.min(40, s)}% ${[42, 37, 43, 39, 42, 40, 37, 36, 37][c.colors[f]] + v * 1.4}%)`;
+  if (mode === 'light') return `hsl(${h} ${Math.min(55, s + 6)}% 86%)`;
+  if (mode === 'ink') return `hsl(${h} ${Math.min(45, s)}% 23%)`;
+  return `hsl(${h} ${s}% ${l + (mode === 'tile' ? v * 1.45 - 2 : 0)}%)`;
+}
+function home() {
+  layer = 0;
+  query = '';
+  offset = 0;
+  render();
+}
+function openFace(f) {
+  face = f;
+  layer = 1;
+  query = '';
+  offset = 0;
+  render();
+}
+function goBack() {
+  if (layer > 0) {
+    layer--;
+    render();
+  }
+}
+function frame() {
+  const c = current();
+  $('#top').innerHTML =
+    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">实习魔方</button><i></i><button class="date" data-act="library">${icon(c.custom ? 'cube' : 'calendar', 17)}${esc(c.name)}${icon('down', 15)}</button></div><div class="line topactions">${c.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
+  const hints =
+    layer === 0
+      ? [
+          ['drag', '拖动左右翻面'],
+          ['mouse', '滚轮上下翻面'],
+          ['pointer', '单击查看岗位'],
+        ]
+      : layer === 1
+        ? [
+            ['pointer', '单击查看详情'],
+            ['mouse', '右键管理格子'],
+          ]
+        : [
+            ['pointer', layer === 2 ? '单击格子放大' : '滚动阅读详情'],
+            ['back', '单击空白处返回'],
+          ];
+  $('#bottom').innerHTML =
+    `<div class="line tools">${button('settings', '采集与筛选设置', 'gear', 'round')}${button('undo', '撤销', 'undo', 'plain', undo.length ? '' : 'disabled')}${button('redo', '重做', 'redo', 'plain', redo.length ? '' : 'disabled')}</div><div class="hints">${hints.map(([k, s]) => `<span>${icon(k, 16)}${s}</span>`).join('<i></i>')}</div>${button('expand', '切换全屏', 'expand', 'round')}`;
+}
+function legend() {
+  return `<aside><div class="legendTitle">岗位分类</div>${cats.map((name, i) => `<button data-face="${i}" class="leg ${layer && face === i ? 'active' : ''}"><b style="--sw:${color(i)}"></b><span>${name}</span><small>${current().faces[i].length}</small></button>`).join('')}</aside>`;
+}
+function render() {
+  menu.hidden = true;
+  frame();
+  stage.className = 'level' + layer;
+  stage.innerHTML =
+    (layer < 2 ? legend() : '') + (layer ? button('back', '返回上一级', 'back', 'round goBack') : '');
+  if (!layer) overview();
+  else if (layer === 1) board();
+  else if (layer === 2) net();
+  else expanded();
+}
+const rotations = [
+  'rotateY(0deg)',
+  'rotateY(90deg)',
+  'rotateX(90deg)',
+  'rotateY(180deg)',
+  'rotateY(-90deg)',
+  'rotateX(-90deg)',
+];
+let basis = new DOMMatrix(),
+  drag = null,
+  busy = false;
+const turnMatrix = (x, y) => new DOMMatrix().rotateSelf(x, y, 0).multiply(basis);
+function overview() {
+  const c = current(),
+    nMax = Math.max(...c.faces.map((a) => Engine.size(a.length)));
+  stage.insertAdjacentHTML(
+    'beforeend',
+    `<div class="orbit" style="--factor:${nMax < 4 ? 0.46 : nMax === 4 ? 0.49 : 0.51}"><div class="shadow"></div><div class="view"><div class="solid" style="transform:${basis}">${c.faces
+      .map((a, f) => {
+        const n = Engine.size(a.length);
+        return `<button class="side side${f}" data-face="${f}" aria-label="${cats[f]}，${a.length} 个岗位" style="transform:${rotations[f]} translateZ(calc(var(--side) / 2));--n:${n}">${Array.from({ length: n * n }, (_, i) => `<span style="--tile:${a[i] ? color(f, 'tile', job(a[i])) : '#ced4df'}"></span>`).join('')}</button>`;
+      })
+      .join(
+        '',
+      )}</div></div>${['up', 'left', 'right', 'down'].map((d, i) => button(d, ['向上翻面', '向左翻面', '向右翻面', '向下翻面'][i], d, 'arrow round ' + d)).join('')}</div>`,
+  );
+  $('.solid').onpointerdown = (e) => {
+    if (e.button || busy) return;
+    drag = { x: e.clientX, y: e.clientY, target: e.target.closest('.side'), id: e.pointerId };
+    drag.target.setPointerCapture(e.pointerId);
+  };
+}
+function turn(x, y) {
+  if (layer || busy) return;
+  const solid = $('.solid');
+  if (!solid) return;
+  busy = true;
+  basis = turnMatrix(x, y);
+  solid.style.transition = 'transform .52s cubic-bezier(.22,.74,.19,1)';
+  solid.style.transform = String(basis);
+  setTimeout(() => {
+    busy = false;
+  }, 530);
+}
+const directions = { left: [0, -90], right: [0, 90], up: [90, 0], down: [-90, 0] };
+let blockClick = 0;
+window.addEventListener('pointermove', (e) => {
+  if (!drag || drag.id !== e.pointerId || layer) return;
+  const dx = e.clientX - drag.x,
+    dy = e.clientY - drag.y;
+  if (Math.hypot(dx, dy) < 5 && !drag.axis) return;
+  drag.axis ??= Math.abs(dx) > Math.abs(dy) ? 'y' : 'x';
+  drag.val = Math.max(-100, Math.min(100, (drag.axis === 'y' ? dx : -dy) * 0.55));
+  const solid = $('.solid');
+  solid.style.transition = 'none';
+  solid.style.transform = String(
+    turnMatrix(drag.axis === 'x' ? drag.val : 0, drag.axis === 'y' ? drag.val : 0),
+  );
+});
+function release(e) {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (d.axis) {
+    blockClick = Date.now() + 180;
+    const v = Math.abs(d.val) > 16 ? Math.sign(d.val) * 90 : 0;
+    turn(d.axis === 'x' ? v : 0, d.axis === 'y' ? v : 0);
+  }
+}
+window.addEventListener('pointerup', release);
+window.addEventListener('pointercancel', release);
+let wheelTime = 0;
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (dialog.open || layer || Math.abs(e.deltaY) < 3 || e.ctrlKey) return;
+    e.preventDefault();
+    if (!busy && Date.now() - wheelTime > 130) turn(e.deltaY > 0 ? -90 : 90, 0);
+    wheelTime = Date.now();
+  },
+  { passive: false },
+);
+function matches(j, q) {
+  const str = Object.values(j).join(' ').toLowerCase();
+  return q
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .every((s) => str.includes(s));
+}
+function label(j) {
+  return `<strong>${esc(j.company)}</strong><span>${esc(j.field)}</span><em>${esc(j.pay)}</em>`;
+}
+function board() {
+  stage.insertAdjacentHTML(
+    'beforeend',
+    `<div class="board"><div class="find">${icon('search')}<input id="search" placeholder="搜索${cats[face]}的公司、技能、到岗要求…" value="${esc(query)}" autocomplete="off"><button data-act="clear" title="清空搜索">${icon('close', 16)}</button><span id="amount"></span></div><div class="window"><div class="strip"></div></div><div id="slider"></div></div>`,
+  );
+  $('#search').oninput = (e) => {
+    query = e.target.value;
+    offset = 0;
+    grid();
+  };
+  grid();
+}
+function grid() {
+  const ids = current().faces[face].filter((id) => job(id) && matches(job(id), query));
+  const n = Engine.size(ids.length),
+    cols = Math.max(n, Math.ceil(ids.length / n)),
+    max = cols - n;
+  offset = Math.min(offset, max);
+  $('#amount').textContent = `${ids.length} 个岗位`;
+  $('.find button').hidden = !query;
+  const side = Math.max(
+    ...ids.map((id) =>
+      Math.min(
+        168,
+        42 +
+          Math.max(
+            ...[job(id).company, job(id).field, job(id).pay].map((s) =>
+              [...String(s)].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 15 : 8), 0),
+            ),
+          ),
+      ),
+    ),
+    109,
+  );
+  $('.board').style.cssText =
+    `--n:${n};--ideal:${n < 4 ? Math.max(310, 151 * n) : side * n}px;--cols:${cols}`;
+  $('.strip').innerHTML = Array.from({ length: cols * n }, (_, i) => {
+    const id = ids[i],
+      j = job(id);
+    return j
+      ? `<button class="cell" data-id="${esc(id)}" ${j.demo && current().id !== 'demo' ? 'data-demo="true"' : ''} style="--bg:${color(face, 'main', j)}" title="${esc(j.company + ' · ' + j.city + ' · ' + j.field)}">${label(j)}</button>`
+      : `<button class="cell empty" aria-label="空格，右键导入" data-empty="${i}"></button>`;
+  }).join('');
+  const s = $('#slider');
+  s.innerHTML = max
+    ? `<div class="rail" role="slider" tabindex="0" aria-label="浏览更多列" aria-valuemin="0" aria-valuemax="${max}" aria-valuenow="${offset}"><div class="thumb" style="width:${(100 * n) / cols}%;--sw:${color(face)}"><b></b></div></div><small></small>`
+    : !ids.length
+      ? `<span>${query ? '未找到匹配岗位' : '右键空格导入岗位，或点击此处添加'}</span>`
+      : '';
+  if (!ids.length && !query) s.onclick = () => importer();
+  else s.onclick = null;
+  const rail = $('.rail');
+  let sliding;
+  function place(x, animate = true) {
+    const strip = $('.strip');
+    strip.style.transition = animate ? 'transform .33s cubic-bezier(.22,.75,.28,1)' : 'none';
+    strip.style.transform = `translate3d(${(-100 * x) / cols}%,0,0)`;
+    if (rail) {
+      $('.thumb').style.transition = strip.style.transition;
+      $('.thumb').style.transform = `translateX(${(100 * x) / n}%)`;
+      rail.setAttribute('aria-valuenow', Math.round(x));
+      $('#slider small').textContent = `${Math.round(x) + 1}–${Math.round(x) + n} / ${cols} 列`;
+    }
+  }
+  place(offset, false);
+  if (!rail) return;
+  rail.onpointerdown = (e) => {
+    if (e.button) return;
+    rail.setPointerCapture(e.pointerId);
+    const r = rail.getBoundingClientRect();
+    sliding = { x: e.clientX, scale: cols / r.width, v: 0 };
+    if (!e.target.closest('.thumb')) {
+      sliding.v = (e.clientX - r.left) * sliding.scale - n / 2 - offset;
+      place(Math.min(max, Math.max(0, offset + sliding.v)), false);
+    }
+    sliding.initial = sliding.v;
+  };
+  rail.onpointermove = (e) => {
+    if (!sliding) return;
+    sliding.v = sliding.initial + (e.clientX - sliding.x) * sliding.scale;
+    place(Math.min(max, Math.max(0, offset + sliding.v)), false);
+  };
+  rail.onpointerup = rail.onpointercancel = () => {
+    if (!sliding) return;
+    offset = Engine.snap(offset, sliding.v, max);
+    sliding = null;
+    place(offset);
+  };
+  rail.onkeydown = (e) => {
+    if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      offset = Engine.snap(offset, e.key === 'ArrowLeft' ? -1 : 1, max);
+      place(offset);
+    }
+  };
+}
+const fields = {
+  experience: '经验与院校',
+  attendance: '到岗要求',
+  exam: '招聘流程',
+  skills: '技能要求',
+  duties: '岗位职责',
+  main: '岗位信息',
+};
+function parts(v) {
+  return (Array.isArray(v) ? v : String(v).split(/[\n；。]+/))
+    .map((t) =>
+      String(t)
+        .trim()
+        .replace(/^[-•·\s]+/, ''),
+    )
+    .filter(Boolean);
+}
+function net() {
+  const j = job(selected);
+  stage.insertAdjacentHTML(
+    'beforeend',
+    `<div class="net" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')};--bg:${color(face, 'main', j)}">${[
+      'experience',
+      'attendance',
+      'main',
+      'exam',
+      'skills',
+      'duties',
+    ]
+      .map((k) => {
+        const list = ['skills', 'duties'].includes(k),
+          wm = { experience: '!', attendance: '¥', exam: icon('pen', 112) };
+        return `<button class="piece ${k}" data-detail="${k}">${
+          k === 'main'
+            ? label(j)
+            : `<b class="water">${wm[k] || ''}</b><strong>${fields[k]}</strong><div>${parts(j[k])
+                .slice(0, 3)
+                .map(
+                  (t) =>
+                    `<p>${list ? '• ' : ''}${esc(list && t.length > 11 ? t.slice(0, 10) + '…' : t)}</p>`,
+                )
+                .join('')}</div>`
+        }${list ? icon('expand', 14) : ''}</button>`;
+      })
+      .join('')}</div>`,
+  );
+}
+function expanded() {
+  const j = job(selected);
+  stage.insertAdjacentHTML(
+    'beforeend',
+    `<article class="expanded" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')}">${button('back', '收起', 'close', 'plain')}<small>${esc(j.company)} · ${esc(j.field)} · ${esc(j.city)}</small><h2>${fields[detail]}</h2>${
+      detail === 'main'
+        ? `<h3>${esc(j.title || cats[face] + '实习生')} · ${esc(j.pay)}</h3><p>来源 · ${esc(j.source)}</p>${j.url?.startsWith('https://mp.weixin.qq.com/') ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">打开公众号原文</a>` : ''}<p>${esc(j.text || '本条为演示数据。')}</p>`
+        : `<ul>${parts(j[detail])
+            .map((t) => `<li>${esc(t)}</li>`)
+            .join('')}</ul>`
+    }</article>`,
+  );
+}
+function modal(title, body, extra = '', cls = '') {
+  dialog.className = cls;
+  dialog.innerHTML = `<div class="modalTitle"><h2>${title}</h2>${extra}${button('close', '关闭', 'close', 'plain')}</div>${body}`;
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+}
+const actions = (saveLabel, act, cancel = 'close') =>
+  `<div class="actions">${button(cancel, '取消', '', 'text surface')}${button(act, saveLabel, '', 'text primary')}</div>`;
+function library() {
+  modal(
+    '库',
+    `<div class="shelves">${[...db.cubes]
+      .sort((a, b) => (a.id === 'demo' ? 1 : b.id === 'demo' ? -1 : b.id.localeCompare(a.id)))
+      .map(
+        (c) =>
+          `<button class="book ${c === current() ? 'chosen' : ''}" data-load="${esc(c.id)}"><div class="mini">${[0, 1, 2].map((f) => `<span style="background:${color(f, 'base', null, c)};transform:${rotations[f]} translateZ(23px)"></span>`).join('')}</div><strong>${esc(c.name)}</strong><small>${c.id === 'demo' ? '示例数据' : c.custom ? '自定义' : '月度'} · ${new Set(c.faces.flat()).size} 个岗位</small></button>`,
+      )
+      .join('')}</div>`,
+    button('create', '新建魔方', 'plus', 'smallPlus'),
+    'libraryDialog',
+  );
+}
+function create() {
+  modal(
+    '新建魔方',
+    `<label>魔方名称<input id="name" maxlength="32" placeholder="如 暑期重点投递"></label>${actions('创建', 'createSave', 'library')}`,
+  );
+  $('#name').focus();
+  $('#name').onkeydown = (e) => {
+    if (e.key === 'Enter') createSave();
+  };
+}
+function createSave() {
+  const name = $('#name').value.trim();
+  if (!name) {
+    $('#name').focus();
+    return;
+  }
+  const c = mkCube(crypto.randomUUID(), name);
+  c.custom = true;
+  dialog.close();
+  layer = 0;
+  basis = new DOMMatrix();
+  change(() => {
+    db.cubes.unshift(c);
+    db.active = c.id;
+  });
+  notify('已创建，点击一个面后右键导入岗位');
+}
+function importer() {
+  menu.hidden = true;
+  const picked = new Set(),
+    existing = new Set(current().faces[face]);
+  modal(
+    '导入岗位',
+    `<div class="filterline">${icon('search')}<input id="importQuery" type="search" placeholder="搜索全站岗位、城市、技能…"></div><div id="results"></div>${actions('添加', 'insert')}`,
+  );
+  function list() {
+    const arr = jobs().filter((j) => matches(j, $('#importQuery').value));
+    $('#results').innerHTML =
+      arr
+        .map(
+          (j) =>
+            `<label class="result"><input type="checkbox" value="${esc(j.id)}" ${existing.has(j.id) ? 'checked disabled' : picked.has(j.id) ? 'checked' : ''}><span>${esc(j.company)} · ${esc(j.field)} ${j.demo ? '<small>示例</small>' : ''}<small>${esc(j.city)}　${esc(j.pay)}　${esc(j.types.map((f) => cats[f]).join(' / ') || '待分类')}</small></span></label>`,
+        )
+        .join('') || '<p>未找到相关岗位</p>';
+  }
+  $('#importQuery').oninput = list;
+  $('#results').onchange = (e) => {
+    const el = e.target;
+    if (el.checked) picked.add(el.value);
+    else picked.delete(el.value);
+    $('[data-act=insert]').textContent = `添加 (${picked.size})`;
+  };
+  list();
+  $('#importQuery').focus();
+  $('[data-act=insert]').onclick = () => {
+    if (!picked.size) return notice('请先选择岗位');
+    dialog.close();
+    query = '';
+    change(() => current().faces[face].push(...picked));
+    notify(`已添加 ${picked.size} 个岗位`);
+  };
+}
+let context;
+function showMenu(e) {
+  if (dialog.open) return;
+  const tile = e.target.closest('.cell,.piece'),
+    side = e.target.closest('[data-face]');
+  if (!tile && !side) return;
+  e.preventDefault();
+  const f = side ? Number(side.dataset.face) : face,
+    id = tile ? (layer === 2 ? selected : tile.dataset.id) : null;
+  context = { f, id };
+  menu.innerHTML = `<div class="menuTitle">${cats[f]} · 更换面颜色</div><div class="colors">${palette.map(([name, h, s, l], i) => `<button aria-label="${name}" title="${name}" data-color="${i}" style="background:hsl(${h} ${s}% ${l}%)">${current().colors[f] === i ? icon('check', 14) : ''}</button>`).join('')}</div><hr>${id ? button('copy', '复制', 'copy', 'text') + button('cut', '剪切', 'cut', 'text') : ''}${button('paste', '粘贴', 'paste', 'text', clip ? '' : 'disabled')}${button('import', '导入岗位', 'plus', 'text')}${id ? button('delete', '从本面删除', 'delete', 'text danger') : ''}`;
+  menu.hidden = false;
+  menu.style.left = Math.max(6, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.max(6, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + 'px';
+}
+function removeFrom(c, f, id) {
+  c.faces[f] = c.faces[f].filter((x) => x !== id);
+}
+function paste() {
+  if (!clip) return;
+  const { id, cut, from, f } = clip,
+    c = current(),
+    dest = context.f;
+  if (c.faces[dest].includes(id)) return notify('该面已有此岗位');
+  if (layer === 1) query = '';
+  change(() => {
+    c.faces[dest].push(id);
+    if (cut) {
+      removeFrom(
+        db.cubes.find((a) => a.id === from),
+        f,
+        id,
+      );
+      clip = null;
+    }
+  });
+  notify('已粘贴到' + cats[dest]);
+}
+function help() {
+  modal(
+    '使用帮助',
+    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>录入与采集</h3><p>齿轮中可以粘贴招聘原文、配置订阅和筛选。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+  );
+}
+const checks = (a, checked, cls) =>
+  `<div class="options">${a.map((s, i) => `<label><input type="checkbox" class="${cls}" value="${esc(cls === 'contact' ? s : i)}" ${checked.includes(cls === 'contact' ? s : i) ? 'checked' : ''}>${esc(s)}</label>`).join('')}</div>`;
+const checked = (cls) =>
+  $$('.' + cls + ':checked').map((el) => (cls === 'contact' ? el.value : Number(el.value)));
+const fieldInput = (name, title, value, placeholder = '', type = 'text') =>
+  `<label>${title}<input id="${name}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`;
+function getLinks() {
+  return Object.fromEntries($$('.feedURL').map((el) => [el.dataset.source, el.value.trim()]));
+}
+function linkEditors(links) {
+  const listed = [...new Set(Engine.followedNames({ followed: $('#followed').value }))];
+  $('#sources').innerHTML =
+    listed
+      .map(
+        (name) =>
+          `<label>${esc(name)}<textarea class="feedURL" data-source="${esc(name)}" rows="2" placeholder="每行一条该账号的微信文章、RSS、Atom 或 JSON 地址">${esc(Object.hasOwn(links, name) ? links[name] : '')}</textarea></label>`,
+      )
+      .join('') || '<p>尚未填写关注清单，公众号采集已暂停。</p>';
+}
+function settings() {
+  const cfg = db.cfg,
+    count = db.jobs.filter((j) => !j.types.length).length;
+  const names = [...new Set([...cfg.names, ...(status.sources || [])])];
+  modal(
+    '采集与筛选',
+    `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div class="status"><b>${online ? '本地服务运行中' : '离线浏览模式'}</b> · ${online ? (Engine.subscriptions(cfg).length || status.files ? '已配置来源' : '尚未接入微信数据源') : '启动本地服务后可定时整理'}<br>${online && status.last ? '上次整理 ' + esc(status.last) + ' · 新增 ' + status.added + ' 条' + (status.excluded ? ' · 已跳过清单外或未知来源 ' + status.excluded + ' 条' : '') + (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '可粘贴招聘原文，或从已授权的订阅和本地文件整理。'}</div>
+ <label>我关注的公众号<span class="sub">只采集清单内的账号</span><textarea id="followed" rows="2" placeholder="每行一个公众号全名，留空暂停公众号采集">${esc(cfg.followed)}</textarea></label><p class="note">请按微信关注列表填写，取消关注后从这里移除。仅录入名称无法获取新文章，还需在下方「每日整理时间与数据源」提供订阅地址或导入记录。</p>
+ ${fieldInput('keywords', '公众号搜索关键词', cfg.keywords, '多个词用逗号分隔，留空匹配全部')}
+ <label>岗位大类<span class="sub">不勾选时不限</span></label>${checks(cats.slice(0, 5), cfg.types, 'type')}
+ <div class="pair">${fieldInput('cities', '实习城市', cfg.cities, '如 上海，北京')}${fieldInput('companies', '公司名', cfg.companies, '多个公司用逗号分隔')}</div>
+ <label>微信联系人 / 群聊<span class="sub">只整理已勾选来源</span></label><div id="names">${checks(names, cfg.contacts, 'contact')}</div><div class="inline"><input id="newContact" placeholder="填写与导入记录一致的来源名">${button('addName', '添加', '', 'text surface')}</div>
+ <details ${Engine.subscriptions(cfg).length ? 'open' : ''}><summary>每日整理时间与数据源</summary>${fieldInput('time', '每日运行时间', cfg.time, '', 'time')}<div id="sources"></div><p>仅整理能匹配关注清单的来源。文章链接仅采集该篇，订阅地址可发现更新。联系人和群聊使用 inbox 文件夹中的 JSON 记录。服务运行时每日执行，未连接个人微信客户端。</p></details>
+ <div class="actions">${button('sync', '保存并立即整理', 'refresh', 'surface text', online ? '' : 'disabled')}${button('saveCfg', '保存设置', '', 'primary text')}</div>`,
+  );
+  const links = { ...cfg.links };
+  linkEditors(links);
+  $('#followed').oninput = () => {
+    Object.assign(links, getLinks());
+    linkEditors(links);
+  };
+}
+function addName() {
+  const el = $('#newContact'),
+    name = el.value.trim();
+  if (!name) return;
+  const prev = $$('.contact').map((e) => e.value);
+  $('#names').innerHTML = checks([...new Set([...prev, name])], [...checked('contact'), name], 'contact');
+  el.value = '';
+}
+async function saveCfg(sync) {
+  addName();
+  const cfg = {
+    contacts: checked('contact'),
+    names: $$('.contact').map((x) => x.value),
+    types: checked('type'),
+  };
+  for (const k of ['keywords', 'cities', 'companies', 'time', 'followed']) cfg[k] = $('#' + k).value.trim();
+  cfg.time ||= '08:00';
+  cfg.links = getLinks();
+  cfg.feeds = '';
+  if (Engine.subscriptions(cfg).some((x) => !/^https?:\/\//i.test(x.url)))
+    return notice('请填写有效的 HTTP 或 HTTPS 订阅地址');
+  change(() => (db.cfg = cfg));
+  dialog.close();
+  if (online && !(await pushConfig())) return;
+  if (sync) {
+    notify('正在整理…');
+    await pull(true);
+  } else notify('已保存设置');
+}
+function manual() {
+  modal(
+    '录入岗位',
+    `<label>招聘原文<textarea rows="8" id="raw" placeholder="粘贴公众号或聊天中的一份岗位信息。支持公司、岗位、方向、城市、薪资等分行填写。"></textarea></label><p>下一步可以核对和修改自动提取的内容。手动录入不受自动筛选限制。</p>${actions('提取信息', 'extract', 'settings')}`,
+  );
+  $('#raw').focus();
+}
+function review(j) {
+  modal(
+    '核对岗位',
+    `<label>岗位大类<span class="sub">多选时自动加入跨类面</span></label>${checks(cats.slice(0, 5), j.types, 'jobtype')}<div class="pair">${[
+      ['company', '公司名'],
+      ['city', '实习城市'],
+      ['field', '细分方向'],
+      ['pay', '薪资'],
+      ['month', '归档月份'],
+      ['source', '来源'],
+    ]
+      .map(([k, t]) => fieldInput(k, t, j[k], '', k === 'month' ? 'month' : 'text'))
+      .join('')}</div>${Object.keys(fields)
+      .slice(0, 5)
+      .map((k) => `<label>${fields[k]}<textarea rows="2" id="${k}">${esc(j[k])}</textarea></label>`)
+      .join('')}${actions('加入月度魔方', 'commitJob', 'settings')}`,
+  );
+  $('[data-act=commitJob]').onclick = () => {
+    const record = { ...j, id: j.id || crypto.randomUUID(), types: checked('jobtype') };
+    if (!record.types.length) return notice('请至少选择一个岗位大类');
+    for (const key of [
+      'company',
+      'city',
+      'field',
+      'pay',
+      'month',
+      'source',
+      ...Object.keys(fields).slice(0, 5),
+    ])
+      record[key] = $('#' + key).value.trim() || j[key];
+    dialog.close();
+    layer = 1;
+    query = '';
+    offset = 0;
+    face = record.types[0];
+    change(() => {
+      db.jobs = db.jobs.filter((x) => x.id !== record.id);
+      db.jobs.unshift(record);
+      addTo(monthly(record.month), record);
+      db.active = record.month;
+    });
+    notify('已加入月度魔方');
+  };
+}
+function pending() {
+  modal(
+    '待分类',
+    `<div class="pending">${
+      db.jobs
+        .filter((j) => !j.types.length)
+        .map(
+          (j) =>
+            `<button data-review="${esc(j.id)}">${esc(j.company)} · ${esc(j.title.slice(0, 40))}</button>`,
+        )
+        .join('') || '<p>当前没有待分类岗位</p>'
+    }</div>${button('settings', '返回设置', 'back', 'text surface')}`,
+  );
+}
+function backup() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }));
+  a.download = 'InternCube-' + Engine.month() + '.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+function notice(s) {
+  if (!dialog.open) return notify(s);
+  let msg = $('.modalNotice');
+  if (!msg) {
+    msg = document.createElement('div');
+    msg.className = 'modalNotice';
+    dialog.append(msg);
+  }
+  msg.textContent = s;
+  clearTimeout(msg.timeout);
+  msg.timeout = setTimeout(() => msg.remove(), 3200);
+}
+async function api(route, body) {
+  const r = await fetch(
+    '/api/' + route,
+    body === undefined
+      ? { cache: 'no-store' }
+      : { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } },
+  );
+  if (!r.ok) throw Error('服务未响应');
+  return r.json();
+}
+async function pushConfig() {
+  if (!online) return false;
+  try {
+    await api('settings', db.cfg);
+    return true;
+  } catch {
+    notify('设置已保存到浏览器，未同步至服务');
+    return false;
+  }
+}
+async function pull(run = false) {
+  if (!location.protocol.startsWith('http')) return;
+  try {
+    const data = await api(run ? 'collect' : 'state', run ? {} : undefined);
+    online = true;
+    status = data.status;
+    if (data.cfg && !dialog.open) db.cfg = data.cfg;
+    const seen = new Set(db.jobs.map((j) => j.id));
+    const fresh = data.jobs.filter((j) => !seen.has(j.id));
+    if (fresh.length) {
+      for (const j of fresh) {
+        db.jobs.push(j);
+        addTo(monthly(j.month), j);
+      }
+      undo = [];
+      redo = [];
+      if (!layer && current().id === 'demo' && fresh.some((j) => j.types.length))
+        db.active = fresh.find((j) => j.types.length).month;
+      if (!dialog.open && !layer) render();
+      else if (!dialog.open && layer === 1 && document.activeElement !== $('#search')) render();
+    }
+    monthly(Engine.month());
+    save();
+    if (run || fresh.length)
+      notify(
+        `新增 ${fresh.length} 条岗位` +
+          (status.errors.length
+            ? '，有来源读取失败，请查看设置'
+            : !Engine.followedNames(db.cfg).length
+              ? '，公众号清单为空，已暂停公众号采集'
+              : status.excluded
+                ? '，已跳过清单外或未知来源 ' + status.excluded + ' 条'
+                : status.files || Engine.subscriptions(db.cfg).length
+                  ? ''
+                  : '，尚未接入数据源'),
+      );
+  } catch {
+    online = false;
+    if (run) notify('整理失败，请检查本地服务');
+  }
+}
+const commands = {
+  home,
+  back: goBack,
+  library,
+  create,
+  createSave,
+  help,
+  settings,
+  manual,
+  pending,
+  backup,
+  restore,
+  addName,
+  close: () => dialog.close(),
+  saveCfg: () => saveCfg(false),
+  sync: () => saveCfg(true),
+  extract: () => {
+    const text = $('#raw').value.trim();
+    if (text) review(Engine.parse({ text }));
+    else notice('请粘贴一份招聘原文');
+  },
+  clear: () => {
+    query = '';
+    offset = 0;
+    $('#search').value = '';
+    grid();
+    $('#search').focus();
+  },
+  expand: async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      notify('可按 F11 切换全屏');
+    }
+  },
+  undo: () => travel(undo, redo),
+  redo: () => travel(redo, undo),
+  import: () => {
+    if (layer !== 1 || face !== context.f) openFace(context.f);
+    importer();
+  },
+  paste,
+  delete: () => {
+    if (layer > 1) layer = 1;
+    change(() => removeFrom(current(), context.f, context.id));
+    notify('已从本面移除，可撤销');
+  },
+};
+for (const act of ['cut', 'copy'])
+  commands[act] = () => {
+    clip = { ...context, from: db.active, cut: act === 'cut' };
+    notify(act === 'cut' ? '粘贴后将移出原面' : '已复制，右键其他面可粘贴');
+  };
+for (const [dir, xy] of Object.entries(directions)) commands[dir] = () => turn(...xy);
+document.addEventListener('contextmenu', showMenu);
+document.addEventListener('pointerdown', (e) => {
+  if (!menu.contains(e.target)) menu.hidden = true;
+});
+document.addEventListener('click', (e) => {
+  if (Date.now() < blockClick) return;
+  const b = e.target.closest('button');
+  menu.hidden = true;
+  if (!b) {
+    if (dialog.open) {
+      if (e.target === dialog) {
+        const r = dialog.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+          dialog.close();
+      }
+      return;
+    }
+    if (!e.target.closest('.find,.board,aside,article,#menu,header,footer')) goBack();
+    return;
+  }
+  const { act, face: f, id, detail: k, color: p, load, review: r, empty } = b.dataset;
+  if (act) commands[act]?.();
+  else if (f != null) openFace(+f);
+  else if (id) {
+    selected = id;
+    layer = 2;
+    render();
+  } else if (empty != null) importer();
+  else if (k) {
+    detail = k;
+    layer = 3;
+    render();
+  } else if (p != null) change(() => (current().colors[context.f] = +p));
+  else if (load) {
+    db.active = load;
+    save();
+    dialog.close();
+    basis = new DOMMatrix();
+    home();
+  } else if (r) review(job(r));
+});
+document.addEventListener('dblclick', (e) => {
+  if (!dialog.open && !e.target.closest('button,header,footer,aside,.board,article,#menu')) library();
+});
+document.addEventListener('keydown', (e) => {
+  if (dialog.open || e.isComposing) return;
+  if (e.key === 'Escape') {
+    if (!menu.hidden) menu.hidden = true;
+    else goBack();
+    return;
+  }
+  if (e.target.matches('input,textarea')) return;
+  if (e.ctrlKey || e.metaKey) {
+    const key = e.key.toLowerCase();
+    if (['z', 'y'].includes(key)) {
+      e.preventDefault();
+      commands[key === 'y' || e.shiftKey ? 'redo' : 'undo']();
+    }
+    return;
+  }
+  if (!layer && e.key.startsWith('Arrow')) commands[e.key.slice(5).toLowerCase()]?.();
+});
+stage.addEventListener('mouseover', (e) => {
+  const el = e.target.closest('[data-face]');
+  const f = el ? Number(el.dataset.face) : -1;
+  if (hoverFace !== f) {
+    hoverFace = f;
+    $$('.side,.leg').forEach((k) => k.classList.toggle('highlight', +k.dataset.face === f));
+  }
+});
+save();
+render();
+pull();
+setInterval(() => {
+  if (!dialog.open && !document.hidden) pull();
+}, 60000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) pull();
+});
+
+function restore() {
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = '.json,application/json';
+  picker.onchange = async () => {
+    try {
+      const backup = JSON.parse(await picker.files[0].text());
+      const ids = new Set([...demo, ...backup.jobs].map((j) => j.id));
+      if (
+        !backup.cubes.length ||
+        !backup.cubes.some((c) => c.id === backup.active) ||
+        !backup.cubes.every(
+          (c) =>
+            c.faces.length === 6 &&
+            c.faces.every((a) => Array.isArray(a) && a.every((id) => ids.has(id))) &&
+            c.colors.length === 6 &&
+            c.colors.every((p) => Number.isInteger(p) && palette[p]),
+        )
+      )
+        throw Error();
+      if (
+        !backup.jobs.every(
+          (j) =>
+            Array.isArray(j.types) &&
+            j.types.every((t) => Number.isInteger(t) && t >= 0 && t < 5) &&
+            typeof j.id === 'string',
+        )
+      )
+        throw Error();
+      modal(
+        '恢复魔方备份',
+        `<p>将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个魔方和 ${backup.jobs.length} 条正式岗位。当前采集设置会保留，本地服务已有的岗位会在下次同步时合并。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
+      );
+      $('[data-act=confirmRestore]').onclick = () => {
+        dialog.close();
+        layer = 0;
+        clip = null;
+        change(() => {
+          db.cubes = backup.cubes;
+          db.jobs = backup.jobs;
+          db.active = backup.active;
+          monthly(Engine.month());
+        });
+        notify('已恢复，可撤销');
+      };
+    } catch {
+      notice('无法识别这份魔方备份');
+    }
+  };
+  picker.click();
+}
+

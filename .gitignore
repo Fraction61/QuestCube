@@ -1,0 +1,5 @@
+data/
+inbox/*
+!inbox/.gitkeep
+node_modules/
+*.log
