@@ -1452,3 +1452,16 @@ input[type='checkbox'] {
   margin-right: 12px;
   cursor: pointer;
 }
+
+#windowChoices:not(:empty), #probeInfo:not(:empty) {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 13px;
+  color: #526985;
+}
+#windowChoices label, #readerInfo { overflow-wrap: anywhere; }
+#readerInfo { margin: 8px 0; }
+#readerInfo b { font-weight: 600; color: #405a78; }
+#windowChoices input { flex-shrink: 0; }

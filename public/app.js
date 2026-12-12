@@ -658,6 +658,7 @@ function getLinks() {
 }
 function linkEditors(links) {
   const listed = [...new Set(Engine.followedNames({ followed: $('#followed').value }))];
+  $('#accountCount').textContent = `已识别 ${listed.length} 个 · 每行一个全名`;
   $('#sources').innerHTML =
     listed
       .map(
@@ -695,55 +696,138 @@ function dateSummary(dates) {
   return (dates?.outside ? ` · 超出范围 ${dates.outside} 条` : '') +
     (dates?.undated ? ` · 日期不明 ${dates.undated} 条` : '');
 }
-function readerInfo() {
+function connectionInfo(cfg) {
+  const range = Engine.collectionWindow();
+  const count = new Set(Engine.followedNames(cfg)).size;
+  const feeds = Engine.subscriptions(cfg);
+  const contacts = cfg.contacts || [];
+  const read = (status.reader?.details || []).filter(x => x.kind !== 'public' && contacts.includes(x.source));
+  const accounts = (status.reader?.details || []).filter(x => x.kind === 'public');
+  const chats = !contacts.length ? '未勾选聊天' : !cfg.autoWeixin ? '聊天补读已暂停' :
+    !status.reader ? `已勾选 ${contacts.length} 个聊天，等待检查` : `聊天可读 ${read.length} / ${contacts.length}`;
+  const articleState = count ? `关注清单 ${count} 个 · ${feeds.length} 条来源地址` +
+    (cfg.accountWindows ? ` · 可读公众号窗口 ${accounts.length} 个` : '') : '公众号清单为空';
+  const last = status.last ? `上次整理 ${esc(status.last)} · 新增 ${status.added} 条` + dateSummary(status.dates) +
+    (status.excluded ? ` · 来源未匹配 ${status.excluded} 条` : '') +
+    (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '';
+  return [online ? `<b>本地服务运行中</b> · ${chats}` : '<b>离线浏览模式</b> · 启动本地服务后可定时整理',
+    articleState + (status.files ? ` · 本地文件 ${status.files} 个` : ''), online && last,
+    `仅采集最近一个月 · ${range.start} 至 ${range.end}（含当天）`,
+    '日期不明的内容会跳过，已归档岗位保留。'].filter(Boolean).join('<br>');
+}
+function readerInfo(cfg = db.cfg) {
   const r = status.reader;
   if (!online) return '需要打开本地服务';
   if (!status.bridgeInstalled) return '请运行 Install-Bridge.cmd 安装组件';
-  if (!db.cfg.contacts.length) return '组件已安装，等待勾选联系人';
-  if (db.cfg.autoWeixin === false) return '已暂停自动读取';
-  if (!r) return '组件已安装，等待下一次检查';
+  if (!cfg.contacts.length && !cfg.accountWindows) return '组件已安装，等待勾选联系人';
+  if (!cfg.autoWeixin) return '已暂停自动读取';
+  if (!r) return '已保存，等待下一次检查';
   const modes = {
-    ocrPages: '已尝试翻页，未确认历史完整',
-    ocrAnchor: '画面已匹配上次位置',
-    visible: '仅当前画面',
-    cutoff: '已回查到一个月前',
-    loaded: '仅已加载消息',
-    history: '已回查到上次位置或列表开头',
+    ocrPages: '已识别多屏', ocrAnchor: '已识别到上次位置', visible: '仅当前画面',
+    cutoff: '已回查到一个月前', loaded: '仅已加载消息', history: '已回查到上次位置或列表开头',
   };
-  const states = {
-    offline: '等待微信窗口',
-    limited: '找不到可读会话，请将勾选的聊天单独打开',
-    error: '读取失败，下次自动重试',
-    read: '已读取',
-    partial: '部分聊天未能读取',
+  const issues = {
+    missing: '未匹配窗口，点下方「选择微信窗口」核对名称', minimized: '请还原最小化的窗口',
+    duplicate: '有多个同名窗口，请只保留一个', disabled: '独立窗口识别已关闭',
+    unreadable: '窗口已匹配，未读到文字', failed: '窗口识别失败，请重试',
   };
-  return (
-    esc(r.last) +
-    ' · ' +
-    states[r.state] + dateSummary(r.dates) +
-    (r.details?.length
-      ? '<br>' + r.details.map((x) => esc(x.source) + ' · ' + modes[x.mode]).join('<br>')
-      : '')
-  );
+  const info = [esc(r.last) + (r.state === 'offline' ? ' · 等待微信登录' : r.state === 'error' ?
+    ' · 读取失败，下次自动重试' : r.checked ? ' · 已完成检查' : ' · 本次没有新候选')];
+  const batch = r.lastBatch || (r.checked ? r : null);
+  if (batch) info.push(`最近一批 ${esc(batch.last)} · 检查 ${batch.checked} 条 · 新增 ${batch.added} 条` +
+    dateSummary(batch.dates) + (batch.skipped ? ` · 未匹配 ${batch.skipped} 条` : '') +
+    (batch.duplicates ? ` · 重复 ${batch.duplicates} 条` : '') + (batch.pending ? ` · 待补录 ${batch.pending} 条` : ''));
+  const names = [...cfg.contacts, ...(r.details || []).filter(d => d.kind === 'public').map(d => d.source)];
+  for (const name of new Set(names)) {
+    const item = r.details?.find(d => d.source === name);
+    const reason = issues[r.issues?.[name]] || (r.state === 'error' ? '检查失败' : '未读到窗口');
+    const detail = item ? `${modes[item.mode] || '可读'} · 候选 ${item.candidates ?? 0} 条` +
+      (item.cards ? ` · 画面有 ${item.cards} 张文件卡片，需导入原文件` : '') : reason;
+    info.push(`<b>${esc(name)}</b> · ${esc(detail)}`);
+  }
+  return info.join('<br>');
+}
+function refreshStatus(cfg = db.cfg) {
+  if (!dialog.open || !$('#connectionInfo')) return;
+  $('#connectionInfo').innerHTML = connectionInfo(cfg);
+  $('#readerInfo').innerHTML = readerInfo(cfg);
+}
+async function refreshConnection() {
+  const box = $('#connectionInfo');
+  try {
+    const data = await api('state');
+    if (!box?.isConnected) return;
+    online = true;
+    status = data.status;
+    refreshStatus(data.cfg || db.cfg);
+  } catch {
+    if (box?.isConnected) box.textContent = '暂时无法连接本地服务';
+  }
 }
 async function probeBridge() {
-  const label = $('#readerInfo');
+  const label = $('#probeInfo');
   label.textContent = '正在检查微信窗口…';
   try {
     const data = await api('probe', {});
-    label.textContent = !data.installed
-      ? '请运行 Install-Bridge.cmd'
-      : (data.lists
-          ? '检测到列表，需匹配已勾选的聊天'
-          : data.windows
-            ? '微信窗口可见，未检测到会话列表。可双击目标聊天，在独立窗口中尝试识别。'
-            : '等待微信登录') +
-        ' · ' +
-        (data.ocr ? '中文识别可用' : '未安装中文识别') +
-        ' · Excel 可用';
+    label.textContent = !data.installed ? '请运行 Install-Bridge.cmd' :
+      (data.windows ? (data.lists ? '可访问微信列表' : '使用独立窗口识别') : '等待微信登录') +
+      ' · ' + (data.ocr ? '中文识别可用' : '未安装中文识别') + ' · Excel 可用';
+    await pull();
   } catch {
     label.textContent = '无法连接读取组件';
   }
+}
+async function chooseWindows() {
+  const box = $('#windowChoices');
+  box.textContent = '正在获取微信窗口标题…';
+  try {
+    const { choices } = await api('windows', {});
+    if (!box.isConnected) return;
+    const existing = $$('.contact').map(el => el.value);
+    const accounts = Engine.followedNames({ followed: $('#followed').value });
+    const available = choices.filter(x => !accounts.includes(x.name));
+    if (!available.length) {
+      box.textContent = '没有找到独立聊天窗口。请在微信里双击目标聊天，再点「选择微信窗口」。';
+      return;
+    }
+    box.innerHTML = '<p>以下为当前窗口标题。勾选需要的聊天，取消旧名称的勾选，再点「保存并立即整理」。</p>';
+    for (const { name, duplicate, minimized } of available) {
+      const label = document.createElement('label');
+      const check = document.createElement('input');
+      check.type = 'checkbox';
+      check.checked = checked('contact').includes(name);
+      check.disabled = !!duplicate;
+      check.onchange = () => {
+        const current = $$('.contact').find(el => el.value === name);
+        if (current) current.checked = check.checked;
+        else if (check.checked) appendContact(name);
+      };
+      label.append(check, name + (duplicate ? ' · 同名窗口，请只保留一个' : minimized ? ' · 已最小化' :
+        existing.includes(name) ? ' · 已在名单中' : ''));
+      box.append(label);
+    }
+    $('#names').onchange = () => { box.replaceChildren(); };
+  } catch {
+    box.textContent = '暂时无法获取窗口，请检查本地服务。';
+  }
+}
+async function importArticles() {
+  const text = $('#articleLinks').value.trim();
+  const label = $('#articleResult');
+  const button = $('[data-act="importArticles"]');
+  if (!text || !text.includes('https://mp.weixin.qq.com/')) return notice('请粘贴微信文章链接');
+  if (!Engine.followedNames(db.cfg).length || $('#followed').value.trim() !== db.cfg.followed.trim())
+    return notice('请先保存关注清单，再导入文章');
+  button.disabled = true;
+  label.textContent = '正在按已保存的关注清单和筛选条件整理…';
+  try {
+    const r = await api('articles', { text });
+    label.textContent = `共 ${r.total} 篇 · 新增 ${r.added} 条岗位 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` +
+      dateSummary(r.dates) + ` · 清单外 ${r.excluded} 篇 · 读取失败 ${r.failed} 篇`;
+    await pull();
+  } catch {
+    label.textContent = '导入失败，请检查链接格式和数量，每次最多 30 篇。';
+  } finally { button.disabled = false; }
 }
 async function resolveLink(i) {
   const link = pendingLinks[i]?.url;
@@ -764,25 +848,30 @@ function linkList() {
     : '';
 }
 function settings() {
-  const range = Engine.collectionWindow();
   const cfg = db.cfg,
     count = db.jobs.filter((j) => !jobNames(j).length).length;
   const names = [...new Set([...cfg.names, ...(status.sources || [])])];
   modal(
     '采集与筛选',
-    `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div class="status"><b>${online ? '本地服务运行中' : '离线浏览模式'}</b> · ${online ? (Engine.subscriptions(cfg).length || status.files || cfg.contacts.length ? '已配置来源' : '尚未接入微信数据源') : '启动本地服务后可定时整理'}<br>${online && status.last ? '上次整理 ' + esc(status.last) + ' · 新增 ' + status.added + ' 条' + dateSummary(status.dates) + (status.excluded ? ' · 已跳过清单外或未知来源 ' + status.excluded + ' 条' : '') + (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '可粘贴招聘原文，或从已授权的订阅和本地文件整理。'}<br>仅采集最近一个月 · ${range.start} 至 ${range.end}（含当天）<br>日期不明的内容会跳过，已归档岗位保留。</div>
- <label>我关注的公众号<span class="sub">只采集清单内的账号</span><textarea id="followed" rows="2" placeholder="每行一个公众号全名，留空暂停公众号采集">${esc(cfg.followed)}</textarea></label><p class="note">请按微信关注列表填写，取消关注后从这里移除。仅录入名称无法获取新文章，还需在下方「每日整理时间与数据源」提供订阅地址或导入记录。</p>
+    `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div id="connectionInfo" class="status" aria-live="polite">${connectionInfo(cfg)}</div>
+ <label>我关注的公众号<span class="sub" id="accountCount"></span><textarea id="followed" rows="3" placeholder="每行一个全名，名称中的空格会保留">${esc(cfg.followed)}</textarea></label>
+ <p class="note">仅整理清单内账号。持续获取新文章需在下方「每日整理时间与数据源」填写订阅地址。也可导入文章链接或识别独立窗口。</p>
+ <details><summary>批量导入公众号文章</summary><textarea id="articleLinks" rows="3" placeholder="粘贴微信文章链接，每行一条，最多 30 篇"></textarea><p>自动核对文章署名，按已保存的筛选条件和原文发布日期整理。</p>${button('importArticles','筛选文章','plus','surface text',online ? '' : 'disabled')}<p id="articleResult" role="status"></p></details>
  ${fieldInput('keywords', '公众号搜索关键词', cfg.keywords, '多个词用逗号分隔，留空匹配全部')}
  <label>岗位大类<span class="sub">可直接输入，用逗号分隔</span><input id="categories" value="${esc(Engine.filters(cfg).join('，'))}" placeholder="例如 买方研究，一级市场，咨询"></label><p id="catInfo"></p><div id="catPicks"></div>
  <div class="pair">${fieldInput('cities', '实习城市', cfg.cities, '如 上海，北京')}${fieldInput('companies', '公司名', cfg.companies, '多个公司用逗号分隔')}</div>
  <label>微信联系人 / 群聊<span class="sub">只整理已勾选来源</span></label><div id="names">${checks(names, cfg.contacts, 'contact')}</div><div class="inline"><input id="newContact" placeholder="填写与导入记录一致的来源名">${button('addName', '添加', '', 'text surface')}</div>
  <section class="autoPanel"><label><input type="checkbox" id="autoWeixin" ${cfg.autoWeixin !== false ? 'checked' : ''}> 微信登录后自动尝试补读</label>
  <div id="readerInfo">${readerInfo()}</div>
- <label><input type="checkbox" id="windowOCR" ${cfg.windowOCR !== false ? 'checked' : ''}> 识别已勾选聊天的独立窗口画面</label>
+ ${button('chooseWindows', '选择微信窗口', 'plus', 'text surface', online && status.bridgeInstalled ? '' : 'disabled')}
+ <div id="windowChoices"></div>
+ <label><input type="checkbox" id="accountWindows" ${cfg.accountWindows ? 'checked' : ''}> 尝试识别与关注清单同名的公众号独立窗口</label>
+ <p>只识别窗口中可见的文字。同名窗口可能混淆，只有标题的文章卡片请使用上方的链接导入。</p>
+ <label><input type="checkbox" id="windowOCR" ${cfg.windowOCR !== false ? 'checked' : ''}> 识别独立窗口画面</label>
  <label><input type="checkbox" id="scrollWindow" ${cfg.scrollWindow !== false ? 'checked' : ''}> 独立窗口处于后台时尝试向上翻页</label>
  <label><input type="checkbox" id="switchChats" ${cfg.switchChats ? 'checked' : ''}> 允许在微信后台切换聊天，可能标为已读</label>
  <p>服务每分钟检查一次。微信未提供会话列表时，可双击目标聊天打开独立窗口，保持窗口未最小化。画面识别可能遗漏消息，翻页会影响窗口位置。</p>
- ${button('probeBridge', '检测连接', 'refresh', 'text surface', online ? '' : 'disabled')}</section>
+ ${button('probeBridge', '检测连接', 'refresh', 'text surface', online ? '' : 'disabled')}<div id="probeInfo" role="status"></div></section>
  <div id="pendingLinks">${linkList()}</div>
  <div class="contactActions">${button('pasteChats', '粘贴消息或导入文件', 'paste', 'text surface', online ? '' : 'disabled')}<small>先添加并勾选联系人或群聊</small></div><p class="note">也可把消息存为 inbox 下的「联系人.群名.txt」，同一文件内的岗位用单独一行 --- 分隔。每日仅整理已勾选的来源。</p>
  <details ${Engine.subscriptions(cfg).length ? 'open' : ''}><summary>每日整理时间与数据源</summary>${fieldInput('time', '每日运行时间', cfg.time, '', 'time')}<div id="sources"></div><p>仅整理能匹配关注清单的来源。文章链接仅采集该篇，订阅地址可发现更新。联系人和群聊支持 TXT 和 JSON 文件。服务运行时每日读取文件和订阅。</p></details>
@@ -793,6 +882,7 @@ function settings() {
     if (ix !== undefined) resolveLink(+ix);
   };
   categoryEditor();
+  if (online) refreshConnection();
   const links = { ...cfg.links };
   linkEditors(links);
   $('#followed').oninput = () => {
@@ -804,9 +894,12 @@ function addName() {
   const el = $('#newContact'),
     name = el.value.trim();
   if (!name) return;
+  appendContact(name);
+  el.value = '';
+}
+function appendContact(name) {
   const prev = $$('.contact').map((e) => e.value);
   $('#names').innerHTML = checks([...new Set([...prev, name])], [...checked('contact'), name], 'contact');
-  el.value = '';
 }
 async function saveCfg(sync, chat = false) {
   addName();
@@ -816,6 +909,7 @@ async function saveCfg(sync, chat = false) {
     scrollWindow: $('#scrollWindow').checked,
     switchChats: $('#switchChats').checked,
     windowOCR: $('#windowOCR').checked,
+    accountWindows: $('#accountWindows').checked,
     names: $$('.contact').map((x) => x.value),
     types: [],
     categories: Engine.cleanNames($('#categories').value),
@@ -839,7 +933,7 @@ async function saveCfg(sync, chat = false) {
     await pull(true);
   } else {
     notify('已保存设置');
-    if (online && cfg.autoWeixin && cfg.contacts.length) {
+    if (online && cfg.autoWeixin && (cfg.contacts.length || cfg.accountWindows)) {
       try {
         await api('scan', {});
         await pull();
@@ -1041,6 +1135,7 @@ async function pull(run = false) {
     status = data.status;
     pendingLinks = data.pendingLinks || [];
     if (data.cfg && !dialog.open) db.cfg = data.cfg;
+    refreshStatus(data.cfg || db.cfg);
     const seen = new Set(db.jobs.map((j) => j.id));
     const fresh = data.jobs.filter((j) => !seen.has(j.id));
     const groupNames = status.layout || Engine.layout(db.cfg);
@@ -1099,12 +1194,13 @@ async function pull(run = false) {
                   : '，公众号清单为空，已暂停公众号采集'
                 : status.excluded
                   ? '，已跳过清单外或未知来源 ' + status.excluded + ' 条'
-                  : status.files || Engine.subscriptions(db.cfg).length
+                  : status.files || Engine.subscriptions(db.cfg).length || db.cfg.contacts.length || db.cfg.accountWindows
                     ? ''
-                    : '，尚未接入数据源'),
+                    : '，请添加订阅地址或导入文章链接'),
       );
   } catch {
     online = false;
+    refreshStatus();
     if (run) notify('整理失败，请检查本地服务');
   }
 }
@@ -1126,6 +1222,8 @@ const commands = {
   saveChats,
   pasteChats: () => saveCfg(false, true),
   probeBridge,
+  chooseWindows,
+  importArticles,
   close: () => dialog.close(),
   saveCfg: () => saveCfg(false),
   sync: () => saveCfg(true),
@@ -1242,7 +1340,7 @@ save();
 render();
 pull();
 setInterval(() => {
-  if (!dialog.open && !document.hidden) pull();
+  if ((!dialog.open || $('#connectionInfo')) && !document.hidden) pull();
 }, 60000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) pull();

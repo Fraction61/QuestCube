@@ -56,3 +56,17 @@ test('skip stale links before download and reject old articles forwarded today',
   assert.deepEqual(jobs.map(j => j.date), [range.start]);
   assert.equal(result.dates.outside, 2);
 });
+
+test('batch of article URLs only returns posts from selected publishers', async () => {
+  const { articles } = require('../bridge.cjs');
+  const prefix = 'https://mp.weixin.qq.com/s/';
+  const input = [prefix+'a', prefix+'a', prefix+'b', prefix+'c', 'https://example.org/book.xlsx'].join('\n');
+  const batch = await articles(input, { followed: '已关注' }, article, async url => {
+    if (url.endsWith('c')) throw Error('no article');
+    return Buffer.from(`<span id="js_name">${url.endsWith('a') ? '已关注' : '清单外'}</span><em id="publish_time">2026年12月1日</em><div id="js_content">行研实习</div>`);
+  });
+  assert.equal(batch.total, 3);
+  assert.equal(batch.failed, 1);
+  assert.equal(batch.excluded, 1);
+  assert.deepEqual(batch.rows.map(r => r.source), ['已关注']);
+});

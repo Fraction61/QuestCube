@@ -27,6 +27,20 @@ class WindowHistory(unittest.TestCase):
         self.assertEqual(r['messages'][-1]['messageDate'], '2026-12-11')
         self.assertEqual(texts.count(old[-1]),1)
 
+    def test_later_time_does_not_date_an_earlier_job(self):
+        job = '测试证券 数据分析实习岗位'
+        desc = '每周线下出勤三天'
+        pages = [[job, desc, '今天 10:30'], ['昨天 12:30', job, desc]]
+        position = [0]
+        def read():
+            return [(1,i*22,18,v) for i,v in enumerate(pages[position[0]])]
+        def move(n):
+            position[0] += n
+            return True
+        r=walk_pages(read,move,[digest(job+'\n'+desc)],BOUNDS,limit=2)
+        self.assertEqual(position[0], 0)
+        self.assertEqual(r['messages'][0]['messageDate'], '2026-12-11')
+
     def test_limit_stops_scroll_and_discards_old_groups(self):
         moves=[]
         lines=['2026年11月11日 20:00', '历史实习', '11月12日 08:30', '边界实习', '今天 10:30', '新实习']
@@ -45,6 +59,8 @@ class WindowHistory(unittest.TestCase):
         self.assertEqual(separator('2026-11-12 9:00',today), date(2026,11,12))
         self.assertEqual(separator('昨天上午9：30',today), date(2026,12,11))
         self.assertEqual(separator('09:30',today), today)
+        self.assertEqual(separator('1 9：0 2',today), today)
+        self.assertEqual(separator('1 1月1 2日1 8：3 0',today), date(2026,11,12))
         self.assertIsNone(separator('截止日期 2026年12月10日',today))
         self.assertEqual(messages(['实习招聘 1月1日到岗'], BOUNDS)[0]['messageDate'], '')
 

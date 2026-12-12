@@ -84,7 +84,7 @@ async function download(link) {
       {
         family: 4,
         agent: false,
-        lookup: (_, opts, cb) => cb(null, ip.address, 4),
+        lookup: (_, opts, cb) => opts.all ? cb(null, [ip]) : cb(null, ip.address, 4),
         signal: AbortSignal.timeout(12000),
       },
       (res) => {
@@ -107,6 +107,21 @@ async function download(link) {
     );
     r.on('error', reject);
   });
+}
+async function articles(text, cfg, article, fetchBytes = download) {
+  const urls = [...new Set(discover(text).filter(x => x.type === 'article').map(x => x.url))];
+  const result = { rows: [], total: urls.length, failed: 0, excluded: 0 };
+  if (urls.length > 30 || !Engine.followedNames(cfg).length) return result;
+  for (let i = 0; i < urls.length; i += 4) {
+    const chunk = await Promise.allSettled(urls.slice(i, i + 4).map(async url =>
+      article((await fetchBytes(url)).toString('utf8'), url)));
+    for (const entry of chunk) {
+      if (entry.status === 'rejected' || !entry.value.length) result.failed++;
+      else if (!Engine.permitted(entry.value[0], cfg)) result.excluded++;
+      else result.rows.push(...entry.value);
+    }
+  }
+  return result;
 }
 async function enrich(rows, cfg, article, fetchBytes = download, range = Engine.collectionWindow()) {
   const dates = { outside: 0, undated: 0 };
@@ -174,4 +189,4 @@ function keepPending(state, pending, cfg) {
     .filter((x) => cfg.contacts.includes(x.source) && !Engine.dateIssue(x, range))
     .slice(-150);
 }
-module.exports = { key, worker, available, extract, supported, discover, enrich, keepPending };
+module.exports = { articles, key, worker, available, extract, supported, discover, enrich, keepPending };

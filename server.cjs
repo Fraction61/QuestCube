@@ -200,7 +200,9 @@ function start() {
   }
   async function scan() {
     const cfg = state.cfg;
-    if (!cfg?.contacts.length || !cfg.autoWeixin || !bridge.available()) return;
+    if (!cfg?.autoWeixin || !bridge.available()) return;
+    const accounts = cfg.accountWindows ? Engine.followedNames(cfg).filter(n => !cfg.contacts.includes(n)) : [];
+    if (!cfg.contacts.length && !accounts.length) return;
     const stamp = () => new Date().toLocaleString('zh-CN', { hour12: false });
     try {
       const range = Engine.collectionWindow();
@@ -208,23 +210,26 @@ function start() {
         op: 'scan',
         range,
         contacts: cfg.contacts,
+        accounts,
         anchors: state.anchors || {},
         scrollWindow: cfg.scrollWindow !== false,
         switchChats: cfg.switchChats === true,
         windowOCR: cfg.windowOCR !== false,
       });
       if (cfg !== state.cfg) return;
-      const results = Object.entries(response.sources).filter(([source]) => cfg.contacts.includes(source));
+      const results = Object.entries(response.sources).filter(([source]) =>
+        cfg.contacts.includes(source) || accounts.includes(source));
       // The index contains digests only. Forget it when filters change.
       const prior = new Set(state.checkedMessages || []);
       const records = [];
       for (const [source, r] of results)
         for (const { text, messageDate } of r.messages) {
+          const kind = accounts.includes(source) ? 'public' : 'contact';
           const key = crypto
             .createHash('sha256')
-            .update(JSON.stringify([source, text, messageDate]))
+            .update(JSON.stringify([source, text, messageDate, kind]))
             .digest('hex');
-          if (!prior.has(key)) records.push({ source, kind: 'contact', text, messageDate });
+          if (!prior.has(key)) records.push({ source, kind, text, messageDate });
           prior.add(key);
         }
       const stats = records.length ? await receive(records, cfg, range) : { added: 0 };
@@ -233,16 +238,30 @@ function start() {
       const anchors = new Map(Object.entries(state.anchors || {}));
       for (const [name, r] of results) if (r.anchors.length) anchors.set(name, r.anchors);
       state.anchors = Object.fromEntries(anchors);
+      const previous = state.status.reader;
+      const last = stamp();
+      const lastBatch = records.length ? { last, checked: records.length, ...stats } :
+        previous?.lastBatch || (previous?.checked ? {
+          last: previous.last, checked: previous.checked, added: previous.added, skipped: previous.skipped,
+          dates: previous.dates, duplicates: previous.duplicates,
+        } : undefined);
       state.status.reader = {
-        last: stamp(),
+        last, lastBatch,
         state: response.state,
+        issues: response.issues,
+        checked: records.length,
+        skipped: stats.skipped,
+        duplicates: stats.duplicates,
         added: stats.added,
         dates: stats.dates,
-        details: results.map(([source, r]) => ({ source, mode: r.mode })),
+        details: results.map(([source, r]) => ({
+          source, mode: r.mode, kind: accounts.includes(source) ? 'public' : 'contact',
+          candidates: r.messages.length, cards: r.cards || 0,
+        })),
       };
       if (results.length) state.status.lastReadable = stamp();
     } catch {
-      if (cfg === state.cfg) state.status.reader = { last: stamp(), state: 'error', details: [] };
+      if (cfg === state.cfg) state.status.reader = { last: stamp(), state: 'error', details: [], lastBatch: state.status.reader?.lastBatch };
     }
     persist();
   }
@@ -414,6 +433,20 @@ function start() {
           body += chunk;
           if (body.length > (url === '/api/attachment' ? 11500000 : 128000)) return send(413, {});
         }
+        if (url === '/api/windows') {
+          if (!bridge.available()) return send(200, { choices: [] });
+          return send(200, await bridge.worker({ op: 'choices' }));
+        }
+        if (url === '/api/articles') {
+          const { text } = JSON.parse(body);
+          const cfg = state.cfg;
+          if (typeof text !== 'string' || !cfg || !Engine.followedNames(cfg).length) return send(400, {});
+          const range = Engine.collectionWindow();
+          const batch = await bridge.articles(text, cfg, article);
+          if (!batch.total || batch.total > 30) return send(400, {});
+          const stats = await receive(batch.rows, cfg, range);
+          return send(200, { ...stats, total: batch.total, excluded: batch.excluded, failed: batch.failed });
+        }
         if (url === '/api/probe') {
           if (!bridge.available()) return send(200, { installed: false });
           const result = await bridge.worker({ op: 'probe' });
@@ -455,18 +488,20 @@ function start() {
           )
             return send(400, {});
           if (!cfg.contacts.every((s) => typeof s === 'string' && s.trim())) return send(400, {});
-          if (!cfg.autoWeixin || JSON.stringify(cfg.contacts) !== JSON.stringify(state.cfg?.contacts))
+          if (!cfg.autoWeixin || cfg.accountWindows !== state.cfg?.accountWindows ||
+              cfg.followed !== state.cfg?.followed || JSON.stringify(cfg.contacts) !== JSON.stringify(state.cfg?.contacts))
             delete state.status.reader;
           const signature = (x) =>
-            JSON.stringify([x?.categories, x?.cities, x?.companies, x?.contacts, x?.keywords, x?.followed]);
+            JSON.stringify([x?.categories, x?.cities, x?.companies, x?.contacts, x?.keywords, x?.followed, x?.accountWindows]);
           if (signature(state.cfg) !== signature(cfg)) {
             state.checkedMessages = [];
             state.anchors = {};
+            delete state.status.reader;
           }
           state.cfg = cfg;
           bridge.keepPending(state, [], cfg);
           state.anchors = Object.fromEntries(
-            Object.entries(state.anchors || {}).filter(([k]) => cfg.contacts.includes(k)),
+            Object.entries(state.anchors || {}).filter(([k]) => cfg.contacts.includes(k) || (cfg.accountWindows && Engine.followedNames(cfg).includes(k))),
           );
           persist();
           return send(200, { ok: true });

@@ -46,6 +46,21 @@ def structure(win, depth=16):
             stack.extend((child,level+1) for child in reversed(el.GetChildren()))
 
 
+def window_choices():
+    from reader import caption
+    import ctypes
+    result = {}
+    for win in client_windows():
+        title = caption(win.Name)
+        if not title or title in ('微信', 'WeChat', 'Weixin') or len(title) > 200:
+            continue
+        if title in result:
+            result[title]['duplicate'] = True
+            continue
+        result[title] = {'name': title, 'minimized': bool(ctypes.windll.user32.IsIconic(win.NativeWindowHandle))}
+    return list(result.values())
+
+
 def probe():
     from winrt.windows.media.ocr import OcrEngine
     import openpyxl, xlrd
@@ -67,6 +82,7 @@ def probe():
 
 def main(request):
     if request['op']=='probe':return probe()
+    if request['op']=='choices':return {'choices':window_choices()}
     if request['op']=='scan':
         from reader import scan
         return scan(request)

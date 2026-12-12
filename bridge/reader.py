@@ -57,6 +57,8 @@ def candidate(text):
 def separator(text, today):
     # Match a standalone Weixin divider only, never a date inside a job description.
     value = text.strip().replace('：', ':')
+    value = re.sub(r'(?<!\d)(\d)[ \t]+(?=\d(?:[ \t]*[:年月日]|$))', r'\1', value)
+    value = re.sub(r'[ \t]*:[ \t]*', ':', value)
     clock = re.search(r'(?:上午|下午|中午|晚上|凌晨)?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$', value)
     if clock:
         value = value[:clock.start()]
@@ -183,7 +185,10 @@ def walk_pages(read_lines, move, anchors, bounds, limit=16):
             whole=lines[:len(lines)-overlap]+whole
             if past_limit(texts,bounds):cutoff=True;break
             anchored = anchored or bool(set(marks).intersection(anchors))
-            if anchored and any(separator(t,bounds[0]) for t in texts):
+            # A divider below an undated job cannot supply its date. Continue one page
+            # farther until the first candidate also has a preceding divider.
+            first_job = next((i for i,t in enumerate(texts) if candidate(t)), len(texts))
+            if anchored and any(separator(t,bounds[0]) for t in texts[:first_job]):
                 boundary=True
                 break
             if index==limit-1 or not move(1):break
@@ -203,7 +208,8 @@ def walk_pages(read_lines, move, anchors, bounds, limit=16):
         if not groups or y-last>max(14,h*1.3) or re.match(r'^(.{1,18}(证券|基金|银行|科技|资产|资本).{0,15}(实习|招聘)|【[^】]+】)',t):groups.append([])
         groups[-1].append(t);last=y+h
     records=messages(('\n'.join(g) for g in groups),bounds)
-    return {'mode':'cutoff' if cutoff else 'ocrAnchor' if boundary else ('ocrPages' if offsets else 'visible'),'messages':records,'anchors':markers}
+    cards=sum(bool(re.search(r'\.(?:xlsx?|csv|pdf|pptx?|docx?)\b', t, re.I)) for t in labels)
+    return {'mode':'cutoff' if cutoff else 'ocrAnchor' if boundary else ('ocrPages' if offsets else 'visible'),'messages':records,'anchors':markers,'cards':cards}
 
 
 def independent_ocr(win,source,anchors,allow_scroll,bounds):
@@ -217,8 +223,14 @@ def independent_ocr(win,source,anchors,allow_scroll,bounds):
         frame=window_image(hwnd)
         if frame is None or not allowed():return []
         width,height=frame.size
-        body=frame.crop((0,int(height*.09),int(width*.93),int(height*.76)))
-        return asyncio.run(recognize(body))
+        body=frame.crop((0,int(height*.09),int(width*.98),int(height*.76)))
+        # Small grey date dividers often lose digits at native resolution.
+        scale = 2 if body.width <= 1500 and body.height <= 1500 else 1
+        if scale > 1:
+            body=body.resize((body.width*scale,body.height*scale))
+        lines=asyncio.run(recognize(body))
+        if not allowed():return []
+        return sorted(((x//scale,y//scale,h//scale,t) for x,y,h,t in lines), key=lambda line:line[1])
     def scroll(direction):
         if not allow_scroll or not allowed() or user.GetForegroundWindow()==hwnd:return False
         rect=w.RECT();user.GetClientRect(hwnd,ctypes.byref(rect))
@@ -235,18 +247,35 @@ def independent_ocr(win,source,anchors,allow_scroll,bounds):
 def scan(req):
     import uiautomation as ui
     bounds=(date.fromisoformat(req['range']['end']), date.fromisoformat(req['range']['start']))
-    sources=set(req.get('contacts',[]))-{'','微信','WeChat','Weixin'}
+    contacts=set(req.get('contacts',[]))
+    accounts=set(req.get('accounts',[])) - contacts
+    sources=(contacts | accounts)-{'','微信','WeChat','Weixin'}
     ctypes.windll.user32.SetProcessDPIAware()
     out={}; windows=client_windows() if sources else []
+    issues={source: 'missing' for source in sources}
+    titles=[caption(w.Name) for w in windows]
     for win in windows:
         if not sources-set(out):break
-        sessions, messages=panels(win)
+        sessions, message_panels=panels(win)
         standalone=caption(win.Name)
-        if not sessions and standalone in sources and standalone not in out and sum(caption(w.Name)==standalone for w in windows)==1:
+        if not sessions and standalone in sources and standalone not in out:
+            if titles.count(standalone) != 1:
+                issues[standalone]='duplicate'
+                continue
+            issues[standalone]='unreadable'
             result=None
-            if len(messages)==1:
-                result=history(messages[0],req.get('anchors',{}).get(standalone,[]),lambda:caption(win.Name)==standalone,bounds)
-            if not result and req.get('windowOCR'):result=independent_ocr(win,standalone,req.get('anchors',{}).get(standalone,[]),req.get('scrollWindow',False),bounds)
+            if len(message_panels)==1:
+                result=history(message_panels[0],req.get('anchors',{}).get(standalone,[]),lambda:caption(win.Name)==standalone,bounds)
+            if not result:
+                if not req.get('windowOCR'):
+                    issues[standalone]='disabled'
+                elif ctypes.windll.user32.IsIconic(win.NativeWindowHandle):
+                    issues[standalone]='minimized'
+                else:
+                    try:
+                        result=independent_ocr(win,standalone,req.get('anchors',{}).get(standalone,[]),req.get('scrollWindow',False),bounds)
+                    except Exception:
+                        issues[standalone]='failed'
             if result:out[standalone]=result
             continue
         if len(sessions)!=1:continue
@@ -255,7 +284,7 @@ def scan(req):
         matches={}
         for row in rows:
             name=session_name(row)
-            if name in sources:matches.setdefault(name,[]).append(row)
+            if name in contacts and name in sources:matches.setdefault(name,[]).append(row)
         for source,items in matches.items():
             if source in out or len(items)!=1:continue
             item=items[0]
@@ -281,4 +310,5 @@ def scan(req):
                 if switched and not active() and matches_chat():
                     try:original.GetSelectionItemPattern().Select(0.15)
                     except Exception:pass
-    return {'state':'offline' if not windows else 'limited' if not out else 'partial' if len(out)<len(sources) else 'read','sources':out}
+    return {'state':'offline' if not windows else 'limited' if not out else 'partial' if contacts-set(out) else 'read',
+            'sources':out, 'issues':{k:v for k,v in issues.items() if k not in out}}
