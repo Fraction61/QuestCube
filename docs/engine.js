@@ -42,9 +42,7 @@
     return dateOnly(row.date || label || row.digestDate || row.fallbackDate);
   }
   function dateIssue(row, range) {
-    const date = publicationDate(row);
-    if (!date) return 'undated';
-    return date < range.start || date > range.end ? 'outside' : '';
+    return '';
   }
   const size = (n) => Math.max(1, Math.min(5, Math.ceil(Math.sqrt(n))));
   const snap = (start, v, max) =>
@@ -231,10 +229,8 @@
     return rows.map(raw => {
       const row = { ...raw, kind: 'excel', fallbackDate };
       const job = parse(row);
-      const date = dateIssue(row, range);
       let reason = '';
-      if (date) reason = date === 'outside' ? '超出最近一个月' : '日期不明';
-      else if (!hit(job.city, split(cfg.cities))) reason = '城市不符';
+      if (!hit(job.city, split(cfg.cities))) reason = '城市不符';
       else if (!hit(job.company, split(cfg.companies))) reason = '公司不符';
       const filtered = !reason && categories.length ? parse(row, cfg) : job;
       if (!filtered) reason = '大类不符';

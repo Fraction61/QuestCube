@@ -1,7 +1,6 @@
 'use strict';
 async function openExcel(dropped = []) {
   await startup;
-  const range = Engine.collectionWindow();
   const initial = dialog.open && $('#categories') ? formConfig() : db.cfg;
   const warning = location.hostname.endsWith('github.io') ? '' : !online ? '请用 Start.cmd 打开本地网站以读取表格。' :
     !excelReady ? '请运行 Install-Bridge.cmd 安装表格组件，再刷新网页。' : '';
@@ -11,14 +10,13 @@ async function openExcel(dropped = []) {
     <input type="file" id="workbooks" hidden multiple accept=".xlsx,.xls,.csv">
     <div class="importNote">发布版在浏览器本地读取表格，不会上传文件。支持常规表格、合并单元格汇总表，也会尝试从无表头内容中识别岗位。</div>
     <div id="fileInfo" role="status">${warning}</div>
-    <div class="dateLine"><div><b>最近一个月</b><small>${range.start} 至 ${range.end}</small></div>
-    <label>补填空缺的发布日期<input type="date" id="fallbackDate" min="${range.start}" max="${range.end}"></label></div>
+    <div class="importNote">不限制岗位发布日期。表格没有发布日期时，岗位会归入当前月份。</div>
     <details class="excelFilters"><summary id="activeFilters"></summary>${filterControls(initial)}</details>
     <div id="previewStats" role="status"></div><div id="previewTable"></div>
     <div class="actions">${button('close','取消','','surface text')}<button id="commitExcel" class="primary text" disabled>确认导入</button></div>`, '', 'excelDialog');
   categoryEditor();
   const picker = $('#workbooks'), box = $('#dropFile'), info = $('#fileInfo'), summary = $('#previewStats'),
-    table = $('#previewTable'), confirm = $('#commitExcel'), fallback = $('#fallbackDate');
+    table = $('#previewTable'), confirm = $('#commitExcel');
   const excluded = new Set();
   let rows = [], preview = [], page = 0, loading = false;
   const pageSize = 50;
@@ -31,7 +29,7 @@ async function openExcel(dropped = []) {
     for (const { reason } of preview) if (reason) reasons.set(reason,(reasons.get(reason)||0)+1);
     summary.textContent = rows.length ? [`识别 ${rows.length} 个岗位`,`已选 ${count} 条`,
       ...[...reasons].map(([name,n])=>`${name} ${n}`)].join(' · ') : '';
-    confirm.disabled = !count || loading || !fallback.validity.valid;
+    confirm.disabled = !count || loading;
     confirm.textContent = count ? `导入 ${count} 条岗位` : '确认导入';
   }
   function draw() {
@@ -70,7 +68,7 @@ async function openExcel(dropped = []) {
     const cfg = formConfig();
     $('#activeFilters').textContent = '筛选条件 · ' + [cfg.categories.join('、'), cfg.cities, cfg.companies].filter(Boolean).join(' / ');
     if (!cfg.categories.length && !cfg.cities && !cfg.companies) $('#activeFilters').textContent = '筛选条件 · 全部岗位';
-    preview = Engine.preview(rows,cfg,db.jobs,fallback.value,range);
+    preview = Engine.preview(rows,cfg,db.jobs,'');
     page = 0;
     draw();
   }
@@ -108,9 +106,9 @@ async function openExcel(dropped = []) {
     refresh();
   }
   confirm.onclick = async () => {
-    if (loading || !fallback.reportValidity()) return;
+    if (loading) return;
     const cfg = formConfig();
-    preview = Engine.preview(rows,cfg,db.jobs,fallback.value);
+    preview = Engine.preview(rows,cfg,db.jobs,'');
     const jobs = selectedJobs();
     if (!jobs.length) return refresh();
     if (importJobs(jobs, cfg)) await pushConfig();
@@ -124,7 +122,7 @@ async function openExcel(dropped = []) {
     if (box.isConnected) load([...event.dataTransfer.files]);
   };
   dialog.addEventListener('close',()=>{dialog.ondrop=null;},{once:true});
-  for (const el of [fallback,$('#categories'),$('#cities'),$('#companies')]) el.addEventListener('input',refresh);
+  for (const el of [$('#categories'),$('#cities'),$('#companies')]) el.addEventListener('input',refresh);
   $('#catPicks').addEventListener('click',refresh);
   refresh();
   if (dropped.length) await load(dropped);
