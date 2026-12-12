@@ -109,16 +109,25 @@ async function download(link) {
   });
 }
 async function articles(text, cfg, article, fetchBytes = download) {
-  const urls = [...new Set(discover(text).filter(x => x.type === 'article').map(x => x.url))];
-  const result = { rows: [], total: urls.length, failed: 0, excluded: 0 };
+  const { urls } = Engine.articleURLs(text);
+  const result = { rows: [], total: urls.length, failed: 0, excluded: 0, details: [] };
   if (urls.length > 30 || !Engine.followedNames(cfg).length) return result;
   for (let i = 0; i < urls.length; i += 4) {
     const chunk = await Promise.allSettled(urls.slice(i, i + 4).map(async url =>
       article((await fetchBytes(url)).toString('utf8'), url)));
     for (const entry of chunk) {
-      if (entry.status === 'rejected' || !entry.value.length) result.failed++;
-      else if (!Engine.permitted(entry.value[0], cfg)) result.excluded++;
-      else result.rows.push(...entry.value);
+      if (entry.status === 'rejected' || !entry.value.length) {
+        result.failed++;
+        const reason = entry.reason?.message;
+        result.details.push(['未读取到文章正文', '正文为空', '无法识别公众号', '页面需手动打开', '超过大小限制'].includes(reason)
+          ? reason : '读取失败，请检查链接或网络');
+      } else if (!Engine.permitted(entry.value[0], cfg)) {
+        result.excluded++;
+        result.details.push('署名不在关注清单中');
+      } else {
+        result.rows.push(...entry.value);
+        result.details.push('已读取');
+      }
     }
   }
   return result;

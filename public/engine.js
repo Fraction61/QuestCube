@@ -130,6 +130,27 @@
       .map((x) => x.trim())
       .filter(Boolean);
   }
+  function articleURLs(text) {
+    const urls = new Set();
+    const invalid = [];
+    for (const line of String(text || '').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const links = line.match(/https?:\/\/[^\s<>"'，。；【】（）「」]+/gi) || [];
+      if (!links.length) invalid.push(line);
+      for (const raw of links) {
+        try {
+          const url = new URL(raw.replace(/[),;.!]+$/, ''));
+          if (url.hostname !== 'mp.weixin.qq.com' || url.username || url.password || url.port ||
+              url.href.length > 4096 || !(/^\/s\/.+/.test(url.pathname) ||
+              (url.pathname === '/s' && url.search))) throw Error();
+          url.protocol = 'https:';
+          url.hash = '';
+          urls.add(url.href);
+        } catch { invalid.push(raw); }
+      }
+    }
+    return { urls: [...urls], invalid };
+  }
   function subscriptions(cfg) {
     const followed = new Set(followedNames(cfg));
     return Object.entries(cfg.links || {})
@@ -263,6 +284,7 @@
     permitted,
     followedNames,
     subscriptions,
+    articleURLs,
   };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Engine = api;

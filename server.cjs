@@ -21,6 +21,7 @@ const defaults = {
   companies: '',
   feeds: '',
   followed: '',
+  articleLinks: '',
 };
 function text(html) {
   return html
@@ -198,6 +199,31 @@ function start() {
       pending: result.pending.length,
     };
   }
+  async function readArticles(cfg, range) {
+    if (!cfg.articleLinks || !Engine.followedNames(cfg).length) return null;
+    const batch = await bridge.articles(cfg.articleLinks, cfg, article);
+    if (cfg !== state.cfg) throw Error('设置已变更');
+    const known = new Set(state.jobs.map(j => j.id));
+    const details = Engine.articleURLs(cfg.articleLinks).urls.map((url, i) => {
+      const rows = batch.rows.filter(row => row.url === url);
+      if (!rows.length) return batch.details[i];
+      const dates = {};
+      const matches = processRows(rows, cfg, new Set(), range, dates);
+      if (matches.some(j => !known.has(j.id))) return '已读取，有匹配岗位';
+      if (matches.length) return '岗位已入库';
+      if (dates.outside) return '超出最近一个月';
+      if (dates.undated) return '无法确认发布日期';
+      return '已读取，未匹配招聘内容或筛选条件';
+    });
+    const stats = await receive(batch.rows, cfg, range);
+    if (cfg !== state.cfg) throw Error('设置已变更');
+    state.status.articleReport = {
+      ...stats, total: batch.total, excluded: batch.excluded, failed: batch.failed, details,
+      last: new Date().toLocaleString('zh-CN', { hour12: false }),
+    };
+    persist();
+    return state.status.articleReport;
+  }
   async function scan() {
     const cfg = state.cfg;
     if (!cfg?.autoWeixin || !bridge.available()) return;
@@ -337,6 +363,8 @@ function start() {
         );
     });
     for (const r of rows) if (r.kind === 'contact') sources.add(r.source);
+    if (cfg !== (state.cfg || defaults)) return state;
+    const report = await readArticles(cfg, range);
     const enriched = await bridge.enrich(rows, cfg, article, undefined, range);
     const latest = state.cfg || defaults;
     if (state.cfg && state.cfg !== cfg) return state;
@@ -350,7 +378,7 @@ function start() {
       layout: Engine.layout(latest),
       month: Engine.month(d),
       last: d.toLocaleString('zh-CN', { hour12: false }),
-      added: added.length,
+      added: added.length + (report?.added || 0),
       files: names.length,
       excluded,
       dates: enriched.dates,
@@ -441,11 +469,15 @@ function start() {
           const { text } = JSON.parse(body);
           const cfg = state.cfg;
           if (typeof text !== 'string' || !cfg || !Engine.followedNames(cfg).length) return send(400, {});
-          const range = Engine.collectionWindow();
-          const batch = await bridge.articles(text, cfg, article);
-          if (!batch.total || batch.total > 30) return send(400, {});
-          const stats = await receive(batch.rows, cfg, range);
-          return send(200, { ...stats, total: batch.total, excluded: batch.excluded, failed: batch.failed });
+          const { urls, invalid } = Engine.articleURLs(text);
+          if (!urls.length || urls.length > 30 || invalid.length) return send(400, {});
+          if (cfg.articleLinks !== urls.join('\n')) {
+            // Older pages send this endpoint directly without saving the link field first.
+            state.cfg = { ...cfg, articleLinks: urls.join('\n') };
+            delete state.status.articleReport;
+            persist();
+          }
+          return send(200, await readArticles(state.cfg, Engine.collectionWindow()));
         }
         if (url === '/api/probe') {
           if (!bridge.available()) return send(200, { installed: false });
@@ -477,7 +509,11 @@ function start() {
           return send(200, await receive(rows.map((r) => ({ ...r, messageDate })), cfg));
         }
         if (url === '/api/settings') {
-          const cfg = { ...defaults, ...JSON.parse(body) };
+          const cfg = { ...defaults, articleLinks: state.cfg?.articleLinks || '', ...JSON.parse(body) };
+          if (typeof cfg.articleLinks !== 'string') return send(400, {});
+          const { urls, invalid } = Engine.articleURLs(cfg.articleLinks);
+          if (invalid.length || urls.length > 30) return send(400, {});
+          cfg.articleLinks = urls.join('\n');
           if (
             !/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.time) ||
             !['contacts', 'names', 'types'].every((k) => Array.isArray(cfg[k])) ||
@@ -493,6 +529,8 @@ function start() {
             delete state.status.reader;
           const signature = (x) =>
             JSON.stringify([x?.categories, x?.cities, x?.companies, x?.contacts, x?.keywords, x?.followed, x?.accountWindows]);
+          if (state.cfg?.articleLinks !== cfg.articleLinks || signature(state.cfg) !== signature(cfg))
+            delete state.status.articleReport;
           if (signature(state.cfg) !== signature(cfg)) {
             state.checkedMessages = [];
             state.anchors = {};

@@ -700,12 +700,14 @@ function connectionInfo(cfg) {
   const range = Engine.collectionWindow();
   const count = new Set(Engine.followedNames(cfg)).size;
   const feeds = Engine.subscriptions(cfg);
+  const single = Engine.articleURLs(cfg.articleLinks).urls;
+  const addresses = new Set([...feeds.map(entry => entry.url), ...single]);
   const contacts = cfg.contacts || [];
   const read = (status.reader?.details || []).filter(x => x.kind !== 'public' && contacts.includes(x.source));
   const accounts = (status.reader?.details || []).filter(x => x.kind === 'public');
   const chats = !contacts.length ? '未勾选聊天' : !cfg.autoWeixin ? '聊天补读已暂停' :
     !status.reader ? `已勾选 ${contacts.length} 个聊天，等待检查` : `聊天可读 ${read.length} / ${contacts.length}`;
-  const articleState = count ? `关注清单 ${count} 个 · ${feeds.length} 条来源地址` +
+  const articleState = count ? `关注清单 ${count} 个 · 已保存 ${addresses.size} 条来源地址（含批量文章 ${single.length} 条）` +
     (cfg.accountWindows ? ` · 可读公众号窗口 ${accounts.length} 个` : '') : '公众号清单为空';
   const last = status.last ? `上次整理 ${esc(status.last)} · 新增 ${status.added} 条` + dateSummary(status.dates) +
     (status.excluded ? ` · 来源未匹配 ${status.excluded} 条` : '') +
@@ -751,6 +753,7 @@ function refreshStatus(cfg = db.cfg) {
   if (!dialog.open || !$('#connectionInfo')) return;
   $('#connectionInfo').innerHTML = connectionInfo(cfg);
   $('#readerInfo').innerHTML = readerInfo(cfg);
+  showArticleReport(cfg);
 }
 async function refreshConnection() {
   const box = $('#connectionInfo');
@@ -811,22 +814,50 @@ async function chooseWindows() {
     box.textContent = '暂时无法获取窗口，请检查本地服务。';
   }
 }
+function showArticleReport(cfg) {
+  const box = $('#articleResult');
+  if (!box || box.dataset.busy) return;
+  const parsed = Engine.articleURLs($('#articleLinks').value);
+  const saved = cfg.articleLinks || '';
+  if (parsed.invalid.length || parsed.urls.length > 30) {
+    box.textContent = '请使用微信文章内「复制链接」得到的地址，每行一条，最多 30 条。公众号主页不能作为文章导入。';
+    return;
+  }
+  if (parsed.urls.join('\n') !== saved) {
+    box.textContent = `已识别 ${parsed.urls.length} 条文章链接，尚未保存。`;
+    return;
+  }
+  const r = status.articleReport;
+  if (!r || !saved) {
+    box.textContent = saved ? `已保存 ${parsed.urls.length} 条文章链接，等待整理。` : '';
+    return;
+  }
+  box.textContent = `${r.last} · 共 ${r.total} 篇 · 新增 ${r.added} 条岗位 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` +
+    dateSummary(r.dates) + ` · 清单外 ${r.excluded} 篇 · 读取失败 ${r.failed} 篇`;
+  for (const [i, reason] of r.details.entries()) {
+    const item = document.createElement('div');
+    item.textContent = `第 ${i+1} 条 · ${reason}`;
+    box.append(item);
+  }
+}
 async function importArticles() {
-  const text = $('#articleLinks').value.trim();
   const label = $('#articleResult');
   const button = $('[data-act="importArticles"]');
-  if (!text || !text.includes('https://mp.weixin.qq.com/')) return notice('请粘贴微信文章链接');
-  if (!Engine.followedNames(db.cfg).length || $('#followed').value.trim() !== db.cfg.followed.trim())
-    return notice('请先保存关注清单，再导入文章');
+  if (!$('#articleLinks').value.trim()) return notice('请粘贴微信文章链接');
+  if (!await saveCfg(false, false, true)) return;
+  const text = db.cfg.articleLinks;
   button.disabled = true;
-  label.textContent = '正在按已保存的关注清单和筛选条件整理…';
+  label.dataset.busy = '1';
+  label.textContent = '链接已保存，正在核对署名和发布日期…';
   try {
     const r = await api('articles', { text });
-    label.textContent = `共 ${r.total} 篇 · 新增 ${r.added} 条岗位 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` +
-      dateSummary(r.dates) + ` · 清单外 ${r.excluded} 篇 · 读取失败 ${r.failed} 篇`;
+    status.articleReport = r;
+    delete label.dataset.busy;
+    if (label.isConnected) showArticleReport(db.cfg);
     await pull();
   } catch {
-    label.textContent = '导入失败，请检查链接格式和数量，每次最多 30 篇。';
+    delete label.dataset.busy;
+    label.textContent = '链接已保存，暂时无法整理，请重试。';
   } finally { button.disabled = false; }
 }
 async function resolveLink(i) {
@@ -856,7 +887,7 @@ function settings() {
     `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div id="connectionInfo" class="status" aria-live="polite">${connectionInfo(cfg)}</div>
  <label>我关注的公众号<span class="sub" id="accountCount"></span><textarea id="followed" rows="3" placeholder="每行一个全名，名称中的空格会保留">${esc(cfg.followed)}</textarea></label>
  <p class="note">仅整理清单内账号。持续获取新文章需在下方「每日整理时间与数据源」填写订阅地址。也可导入文章链接或识别独立窗口。</p>
- <details><summary>批量导入公众号文章</summary><textarea id="articleLinks" rows="3" placeholder="粘贴微信文章链接，每行一条，最多 30 篇"></textarea><p>自动核对文章署名，按已保存的筛选条件和原文发布日期整理。</p>${button('importArticles','筛选文章','plus','surface text',online ? '' : 'disabled')}<p id="articleResult" role="status"></p></details>
+ <details ${cfg.articleLinks ? 'open' : ''}><summary>批量导入公众号文章</summary><textarea id="articleLinks" rows="3" placeholder="在微信文章里复制链接，每行一条，最多 30 条">${esc(cfg.articleLinks)}</textarea><p>保存后每天复查这些文章。单篇链接只对应这篇文章，不能自动发现后续推送。清空链接并保存可停止复查。</p>${button('importArticles','保存设置并筛选文章','plus','surface text',online ? '' : 'disabled')}<div id="articleResult" class="note" role="status"></div></details>
  ${fieldInput('keywords', '公众号搜索关键词', cfg.keywords, '多个词用逗号分隔，留空匹配全部')}
  <label>岗位大类<span class="sub">可直接输入，用逗号分隔</span><input id="categories" value="${esc(Engine.filters(cfg).join('，'))}" placeholder="例如 买方研究，一级市场，咨询"></label><p id="catInfo"></p><div id="catPicks"></div>
  <div class="pair">${fieldInput('cities', '实习城市', cfg.cities, '如 上海，北京')}${fieldInput('companies', '公司名', cfg.companies, '多个公司用逗号分隔')}</div>
@@ -882,6 +913,8 @@ function settings() {
     if (ix !== undefined) resolveLink(+ix);
   };
   categoryEditor();
+  $('#articleLinks').oninput = () => showArticleReport(db.cfg);
+  showArticleReport(cfg);
   if (online) refreshConnection();
   const links = { ...cfg.links };
   linkEditors(links);
@@ -901,7 +934,7 @@ function appendContact(name) {
   const prev = $$('.contact').map((e) => e.value);
   $('#names').innerHTML = checks([...new Set([...prev, name])], [...checked('contact'), name], 'contact');
 }
-async function saveCfg(sync, chat = false) {
+async function saveCfg(sync, chat = false, stay = false) {
   addName();
   const cfg = {
     contacts: checked('contact'),
@@ -916,14 +949,28 @@ async function saveCfg(sync, chat = false) {
   };
   for (const k of ['keywords', 'cities', 'companies', 'time', 'followed']) cfg[k] = $('#' + k).value.trim();
   cfg.time ||= '08:00';
+  const articles = Engine.articleURLs($('#articleLinks').value);
+  if (articles.invalid.length || articles.urls.length > 30)
+    return notice('请检查文章链接，每行一条，最多 30 条。公众号主页不能作为文章导入。');
+  if (articles.urls.length && !Engine.followedNames(cfg).length) {
+    if (stay || articles.urls.join('\n') !== db.cfg.articleLinks) return notice('请先填写关注的公众号全名');
+  }
+  cfg.articleLinks = articles.urls.join('\n');
   cfg.links = getLinks();
   cfg.feeds = '';
   if (Engine.subscriptions(cfg).some((x) => !/^https?:\/\//i.test(x.url)))
     return notice('请填写有效的 HTTP 或 HTTPS 订阅地址');
   if (chat && !cfg.contacts.length) return notice('请先添加并勾选联系人或群聊');
+  if (stay && !online) return notice('本地服务未连接');
   change(() => (db.cfg = cfg));
-  dialog.close();
   if (online && !(await pushConfig())) return;
+  if (stay) {
+    $('#articleLinks').value = cfg.articleLinks;
+    delete status.articleReport;
+    refreshStatus(cfg);
+    return true;
+  }
+  dialog.close();
   if (chat) {
     chatForm();
     return;
@@ -932,7 +979,7 @@ async function saveCfg(sync, chat = false) {
     notify('正在整理…');
     await pull(true);
   } else {
-    notify('已保存设置');
+    notify(articles.urls.length ? `已保存 ${articles.urls.length} 条文章链接，等待整理` : '已保存设置');
     if (online && cfg.autoWeixin && (cfg.contacts.length || cfg.accountWindows)) {
       try {
         await api('scan', {});
@@ -1180,7 +1227,7 @@ async function pull(run = false) {
     save();
     if (run || fresh.length)
       notify(
-        `新增 ${fresh.length} 条岗位` +
+        `新增 ${fresh.length} 条岗位` + (run && status.articleReport ? ` · 已检查 ${status.articleReport.total} 篇文章，详情见批量导入` : '') +
           (run &&
           status.reader &&
           db.cfg.autoWeixin &&
@@ -1194,7 +1241,7 @@ async function pull(run = false) {
                   : '，公众号清单为空，已暂停公众号采集'
                 : status.excluded
                   ? '，已跳过清单外或未知来源 ' + status.excluded + ' 条'
-                  : status.files || Engine.subscriptions(db.cfg).length || db.cfg.contacts.length || db.cfg.accountWindows
+                  : status.files || db.cfg.articleLinks || Engine.subscriptions(db.cfg).length || db.cfg.contacts.length || db.cfg.accountWindows
                     ? ''
                     : '，请添加订阅地址或导入文章链接'),
       );

@@ -70,3 +70,12 @@ test('batch of article URLs only returns posts from selected publishers', async 
   assert.equal(batch.excluded, 1);
   assert.deepEqual(batch.rows.map(r => r.source), ['已关注']);
 });
+
+test('article links deduplicate share fragments and flag account homepages', () => {
+  const { articleURLs } = require('../public/engine.js');
+  const base = 'https://mp.weixin.qq.com';
+  const input = [`${base}/s/foo#rd`, `${base}/s/foo`, `${base}/s?__biz=X&mid=42`, `${base}/mp/profile_ext`];
+  const parsed = articleURLs(input.join('\n'));
+  assert.deepEqual(parsed.urls, input.slice(1, 3));
+  assert.deepEqual(parsed.invalid, input.slice(3));
+});
