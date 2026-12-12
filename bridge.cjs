@@ -108,7 +108,8 @@ async function download(link) {
     r.on('error', reject);
   });
 }
-async function enrich(rows, cfg, article, fetchBytes = download) {
+async function enrich(rows, cfg, article, fetchBytes = download, range = Engine.collectionWindow()) {
+  const dates = { outside: 0, undated: 0 };
   const output = [],
     pending = [],
     done = new Set();
@@ -117,13 +118,25 @@ async function enrich(rows, cfg, article, fetchBytes = download) {
       output.push(r);
       continue;
     }
+    const date = Engine.publicationDate(r);
+    if (Engine.dateIssue(r, range) === 'outside' ||
+        (r.messageDate && Engine.dateIssue({ date: r.messageDate }, range) === 'outside')) {
+      dates.outside++;
+      continue;
+    }
     const links = discover(r.text);
-    if (!links.length || /实习|招聘|招募|岗位|投递|intern/i.test(r.text.replace(/https?:\/\/\S+/g, '')))
+    // A link preview must not reintroduce an old article as a fresh chat posting.
+    const preview = links.some(({ type }) => type === 'article');
+    const hasJobText = /实习|招聘|招募|岗位|投递|intern/i.test(r.text?.replace(/https?:\/\/\S+/g, ''));
+    if (!links.length || r.company || r.role || (!preview && hasJobText && /薪资|日薪|到岗|职责|工作地点/.test(r.text)))
       output.push(r);
     for (const { url, type } of links) {
       if (done.has(url)) continue;
       done.add(url);
-      const defer = (reason) => pending.push({ source: r.source, url, reason });
+      const defer = (reason) => {
+        if (date) pending.push({ source: r.source, url, reason, date });
+        else dates.undated++;
+      };
       if (type === 'sheet') {
         defer('在线表格，打开后导出文件');
         continue;
@@ -140,14 +153,14 @@ async function enrich(rows, cfg, article, fetchBytes = download) {
           output.push(...parts.filter((p) => Engine.permitted(p, cfg)));
         } else {
           const items = await extract(r.source, type, body);
-          output.push(...items.map((x) => ({ ...x, url: x.url || url })));
+          output.push(...items.map((x) => ({ ...x, messageDate: date, url: x.url || url })));
         }
       } catch {
         defer('无法直接读取，请打开原文或导入文件');
       }
     }
   }
-  return { rows: output, pending };
+  return { rows: output, pending, dates };
 }
 function key(link) {
   return require('node:crypto').createHash('sha256').update(String(link)).digest('hex');
@@ -156,6 +169,9 @@ function keepPending(state, pending, cfg) {
   const items = new Map((state.pendingLinks || []).map((x) => [x.url, x]));
   for (const item of pending)
     if (!(state.resolved || []).includes(key(item.url))) items.set(item.url, item);
-  state.pendingLinks = [...items.values()].filter((x) => cfg.contacts.includes(x.source)).slice(-150);
+  const range = Engine.collectionWindow();
+  state.pendingLinks = [...items.values()]
+    .filter((x) => cfg.contacts.includes(x.source) && !Engine.dateIssue(x, range))
+    .slice(-150);
 }
 module.exports = { key, worker, available, extract, supported, discover, enrich, keepPending };

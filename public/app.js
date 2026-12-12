@@ -691,6 +691,10 @@ function categoryEditor() {
   update();
 }
 let pendingLinks = [];
+function dateSummary(dates) {
+  return (dates?.outside ? ` · 超出范围 ${dates.outside} 条` : '') +
+    (dates?.undated ? ` · 日期不明 ${dates.undated} 条` : '');
+}
 function readerInfo() {
   const r = status.reader;
   if (!online) return '需要打开本地服务';
@@ -702,6 +706,7 @@ function readerInfo() {
     ocrPages: '已尝试翻页，未确认历史完整',
     ocrAnchor: '画面已匹配上次位置',
     visible: '仅当前画面',
+    cutoff: '已回查到一个月前',
     loaded: '仅已加载消息',
     history: '已回查到上次位置或列表开头',
   };
@@ -715,7 +720,7 @@ function readerInfo() {
   return (
     esc(r.last) +
     ' · ' +
-    states[r.state] +
+    states[r.state] + dateSummary(r.dates) +
     (r.details?.length
       ? '<br>' + r.details.map((x) => esc(x.source) + ' · ' + modes[x.mode]).join('<br>')
       : '')
@@ -759,12 +764,13 @@ function linkList() {
     : '';
 }
 function settings() {
+  const range = Engine.collectionWindow();
   const cfg = db.cfg,
     count = db.jobs.filter((j) => !jobNames(j).length).length;
   const names = [...new Set([...cfg.names, ...(status.sources || [])])];
   modal(
     '采集与筛选',
-    `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div class="status"><b>${online ? '本地服务运行中' : '离线浏览模式'}</b> · ${online ? (Engine.subscriptions(cfg).length || status.files || cfg.contacts.length ? '已配置来源' : '尚未接入微信数据源') : '启动本地服务后可定时整理'}<br>${online && status.last ? '上次整理 ' + esc(status.last) + ' · 新增 ' + status.added + ' 条' + (status.excluded ? ' · 已跳过清单外或未知来源 ' + status.excluded + ' 条' : '') + (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '可粘贴招聘原文，或从已授权的订阅和本地文件整理。'}</div>
+    `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div class="status"><b>${online ? '本地服务运行中' : '离线浏览模式'}</b> · ${online ? (Engine.subscriptions(cfg).length || status.files || cfg.contacts.length ? '已配置来源' : '尚未接入微信数据源') : '启动本地服务后可定时整理'}<br>${online && status.last ? '上次整理 ' + esc(status.last) + ' · 新增 ' + status.added + ' 条' + dateSummary(status.dates) + (status.excluded ? ' · 已跳过清单外或未知来源 ' + status.excluded + ' 条' : '') + (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '可粘贴招聘原文，或从已授权的订阅和本地文件整理。'}<br>仅采集最近一个月 · ${range.start} 至 ${range.end}（含当天）<br>日期不明的内容会跳过，已归档岗位保留。</div>
  <label>我关注的公众号<span class="sub">只采集清单内的账号</span><textarea id="followed" rows="2" placeholder="每行一个公众号全名，留空暂停公众号采集">${esc(cfg.followed)}</textarea></label><p class="note">请按微信关注列表填写，取消关注后从这里移除。仅录入名称无法获取新文章，还需在下方「每日整理时间与数据源」提供订阅地址或导入记录。</p>
  ${fieldInput('keywords', '公众号搜索关键词', cfg.keywords, '多个词用逗号分隔，留空匹配全部')}
  <label>岗位大类<span class="sub">可直接输入，用逗号分隔</span><input id="categories" value="${esc(Engine.filters(cfg).join('，'))}" placeholder="例如 买方研究，一级市场，咨询"></label><p id="catInfo"></p><div id="catPicks"></div>
@@ -844,12 +850,14 @@ async function saveCfg(sync, chat = false) {
   }
 }
 function chatForm() {
+  const range = Engine.collectionWindow();
   modal(
     '粘贴消息或导入文件',
     `<label>消息来自<select id="chatSource">${db.cfg.contacts.map((n) => `<option>${esc(n)}</option>`).join('')}</select></label>
+ <label>消息日期<span class="sub">仅为缺少日期的消息、表格行和海报补充</span><input type="date" id="messageDate" min="${range.start}" max="${range.end}"></label>
  <label>Excel / CSV / 招聘海报<input type="file" id="attachment" accept=".xlsx,.xls,.csv,.jpg,.jpeg,.png,.webp,.bmp" multiple></label>
  <label>招聘消息或链接<textarea id="chatText" rows="8" placeholder="粘贴一份招聘消息&#10;---&#10;再粘贴下一份招聘消息"></textarea></label>
- <p>一行 --- 分隔多个岗位。支持公众号文章和可下载的 Excel 链接。在线表格可导出后上传，每个文件最多 8 MB。</p>${actions('筛选并入库', 'saveChats', 'settings')}`,
+ <p>一行 --- 分隔多个岗位，可逐条写明发布日期。只收最近一个月，日期不明会跳过。公众号文章按原文日期筛选。在线表格可导出后上传，每个文件最多 8 MB。</p>${actions('筛选并入库', 'saveChats', 'settings')}`,
   );
   $('#chatText').focus();
 }
@@ -857,6 +865,8 @@ async function saveChats() {
   const source = $('#chatSource').value,
     text = $('#chatText').value.trim();
   const files = [...$('#attachment').files];
+  const messageDate = $('#messageDate').value;
+  if (!$('#messageDate').reportValidity()) return;
   if (!text && !files.length) return notice('请粘贴消息或选择文件');
   if (files.some((f) => f.size > 8388608)) return notice('单个文件不能超过 8 MB');
   if (new TextEncoder().encode(text).length > 115000) return notice('本次内容过长，请分批导入');
@@ -864,8 +874,8 @@ async function saveChats() {
   btn.disabled = true;
   try {
     const r = text
-      ? await api('contact', { source, text })
-      : { added: 0, duplicates: 0, skipped: 0, pending: 0 };
+      ? await api('contact', { source, text, messageDate })
+      : { added: 0, duplicates: 0, skipped: 0, pending: 0, dates: { outside: 0, undated: 0 } };
     let failures = [];
     for (const file of files) {
       try {
@@ -878,9 +888,11 @@ async function saveChats() {
         });
         const result = await api('attachment', {
           source,
+          messageDate,
           ext: file.name.split('.').pop().toLowerCase(),
           data,
         });
+        for (const k of ['outside', 'undated']) r.dates[k] += result.dates[k];
         for (const k of ['added', 'duplicates', 'skipped', 'pending']) r[k] += result[k] || 0;
       } catch {
         failures.push(file.name);
@@ -897,7 +909,7 @@ async function saveChats() {
     dialog.close();
     await pull();
     notify(
-      `新增 ${r.added} 条 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` +
+      `新增 ${r.added} 条 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` + dateSummary(r.dates) +
         (r.pending ? ` · ${r.pending} 个链接待补录` : ''),
     );
   } catch {

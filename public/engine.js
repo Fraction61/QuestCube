@@ -15,6 +15,37 @@
       .filter(Boolean);
   const hit = (s, a) => !a.length || a.some((x) => String(s).toLowerCase().includes(x.toLowerCase()));
   const month = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const day = (d) => month(d) + '-' + String(d.getDate()).padStart(2, '0');
+  function collectionWindow(now = new Date()) {
+    const y = now.getFullYear(), m = now.getMonth();
+    const last = new Date(y, m, 0).getDate();
+    return { start: day(new Date(y, m - 1, Math.min(now.getDate(), last))), end: day(now) };
+  }
+  function dateOnly(input) {
+    const raw = String(input ?? '').trim();
+    if (!raw) return '';
+    if (/^\d{10}(?:\d{3})?$/.test(raw)) return day(new Date(Number(raw) * (raw.length === 10 ? 1000 : 1)));
+    // Only parse complete dates. Date.parse alone normalizes impossible days and guesses missing years.
+    const parts = raw.match(/^(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})日?(?=$|[T\s])/)
+      || raw.match(/^(\d{4})(\d\d)(\d\d)$/);
+    if (parts) {
+      const [, y, m, d] = parts.map(Number);
+      const local = new Date(y, m - 1, d);
+      if (local.getFullYear() !== y || local.getMonth() !== m - 1 || local.getDate() !== d) return '';
+      if (!/[T ]\d{1,2}:.*(?:Z|[+-]\d\d:?\d\d)$/i.test(raw)) return day(local);
+    } else if (!/^(?:[A-Za-z]{3},?\s+)?\d{1,2}\s+[A-Za-z]{3}\s+\d{4}\b/.test(raw)) return '';
+    const instant = new Date(raw);
+    return Number.isNaN(+instant) ? '' : day(instant);
+  }
+  function publicationDate(row) {
+    const label = row.text?.match(/(?:^|[\n；;【\s])(?:岗位发布日期|发布日期|发布时间|发布于|信息日期|消息时间|发送时间)[】 \t：:]*([^\n；;，,]+)/)?.[1];
+    return dateOnly(row.date || label || row.messageDate);
+  }
+  function dateIssue(row, range) {
+    const date = publicationDate(row);
+    if (!date) return 'undated';
+    return date < range.start || date > range.end ? 'outside' : '';
+  }
   const size = (n) => Math.max(1, Math.min(5, Math.ceil(Math.sqrt(n))));
   const snap = (start, v, max) =>
     Math.min(max, Math.max(0, start + Math.sign(v) * Math.ceil(Math.abs(v) - 0.5)));
@@ -180,7 +211,7 @@
       '技能要求未注明';
     const duties =
       row.duties || linesFor(/职责|职能|负责|工作内容|协助|参与|撰写|跟踪|整理/) || '工作职责未注明';
-    const date = String(row.date || '').slice(0, 7);
+    const date = publicationDate(row);
     const job = {
       company,
       city,
@@ -195,7 +226,8 @@
       labels,
       title,
       text,
-      month: /^\d{4}-(0[1-9]|1[0-2])$/.test(date) ? date : month(),
+      date,
+      month: date ? date.slice(0, 7) : month(),
       source: row.source || '手动录入',
       kind: row.kind || 'manual',
     };
@@ -218,6 +250,11 @@
     destinations,
     contactRows,
     month,
+    day,
+    collectionWindow,
+    dateOnly,
+    publicationDate,
+    dateIssue,
     size,
     snap,
     split,

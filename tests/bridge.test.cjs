@@ -1,8 +1,9 @@
 const test = require('node:test'),
   assert = require('node:assert/strict');
 const { enrich, keepPending, key } = require('../bridge.cjs');
-const { article } = require('../server.cjs');
-const msg = (text, source = '实习群') => ({ kind: 'contact', source, text });
+const { collectionWindow } = require('../public/engine.js');
+const { processRows, article } = require('../server.cjs');
+const msg = (text, source = '实习群') => ({ kind: 'contact', source, text, messageDate: collectionWindow().end });
 test('only selected chats can resolve links, article authors must be followed', async () => {
   const cfg = { contacts: ['实习群'], followed: '实习资讯' };
   const urls = [];
@@ -36,4 +37,22 @@ test('hosted sheet links survive for manual export, resolved links stay closed',
   state.resolved = [key(url)];
   keepPending(state, r.pending, cfg);
   assert.equal(state.pendingLinks.length, 0);
+});
+
+test('skip stale links before download and reject old articles forwarded today', async () => {
+  const range = collectionWindow(new Date(2026, 11, 12));
+  const cfg = { contacts: ['实习群'], followed: '实习资讯' };
+  const urls = [];
+  const rows = ['2026-11-11', '2026-12-12', '2026-12-10'].map((messageDate, i) => ({
+    ...msg('行研实习 https://mp.weixin.qq.com/s/' + i), messageDate,
+  }));
+  const result = await enrich(rows, cfg, article, async url => {
+    urls.push(url);
+    const date = url.endsWith('1') ? '2026年11月11日' : '2026年11月12日';
+    return Buffer.from(`<span id="js_name">实习资讯</span><em id="publish_time">${date} 11:00</em><div id="js_content">行研实习</div>`);
+  }, range);
+  assert.deepEqual(urls.map(u => u.slice(-1)), ['1', '2']);
+  const jobs = processRows(result.rows, cfg, new Set(), range, result.dates);
+  assert.deepEqual(jobs.map(j => j.date), [range.start]);
+  assert.equal(result.dates.outside, 2);
 });

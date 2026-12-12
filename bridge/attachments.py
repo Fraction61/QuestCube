@@ -17,7 +17,7 @@ COLUMNS = {
     'skills': '岗位要求 招聘要求 职位要求 任职要求 任职资格 技能要求 技能 skills',
     'duties': '工作职责 岗位职责 职位描述 职责 实习内容 工作内容 岗位描述 duties',
     'exam': '面试 招聘流程 笔试面试 exam',
-    'date': '日期 发布时间 发布日期 date',
+    'date': '日期 发布时间 发布日期 信息日期 岗位发布日期 消息时间 发送时间 date published',
     'apply': '投递链接 申请链接 申请地址 投递方式 招聘链接 详情链接 原文链接 链接 url',
 }
 HEADER = {x: k for k, values in COLUMNS.items() for x in values.split()}
@@ -69,7 +69,11 @@ def spreadsheet(blob, ext):
         book=xlrd.open_workbook(file_contents=blob,on_demand=True)
         try:
             for sheet in book.sheets():
-                if not sheet.visibility: yield from records(sheet.row_values(i) for i in range(sheet.nrows))
+                if not sheet.visibility:
+                    yield from records([
+                        xlrd.xldate_as_datetime(c.value, book.datemode) if c.ctype == xlrd.XL_CELL_DATE else c.value
+                        for c in sheet.row(i)
+                    ] for i in range(sheet.nrows))
         finally:book.release_resources()
     elif ext=='csv':
         try:raw=blob.decode('utf-8-sig')

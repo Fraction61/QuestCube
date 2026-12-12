@@ -56,7 +56,9 @@ function article(html, url) {
   if (!content) throw Error('正文为空');
   const source = byId('js_name');
   if (!source) throw Error('无法识别公众号');
-  const date = byId('publish_time').match(/\d{4}-\d{2}-\d{2}/)?.[0];
+  const date = Engine.dateOnly(byId('publish_time')) || Engine.dateOnly(
+    html.match(/\b(?:var\s+ct|create_time|publish_time|oriCreateTime)["']?\s*[:=]\s*["']?(\d{10}(?:\d{3})?)\b/)?.[1],
+  );
   return content
     .split(/\n(?:[-—]{3,}\n|(?=(?:公司名称|公司名|公司)[：:]))/)
     .filter((v) => v.trim())
@@ -72,11 +74,11 @@ function decode(raw, source) {
     if (!/<(rss|feed|rdf:RDF)\b/i.test(input)) throw Error('需要 RSS 或 Atom');
     const name = tag(input.split(/<(?:item|entry)\b/i)[0], 'title');
     return Array.from(input.matchAll(/<(item|entry)\b[^>]*>([\s\S]*?)<\/\1>/gi), ([, , part]) => {
-      const d = new Date(tag(part, 'pubDate') || tag(part, 'published') || tag(part, 'updated'));
+      const published = tag(part, 'pubDate') || tag(part, 'published') || tag(part, 'dc:date');
       return {
         source: name,
         kind: 'public',
-        date: isNaN(d) ? '' : Engine.month(d),
+        date: published,
         title: tag(part, 'title'),
         text:
           tag(part, 'content:encoded') ||
@@ -121,7 +123,7 @@ function decode(raw, source) {
     .split(/^\s*---+\s*$/m)
     .map((t) => ({ text: t.trim(), source: source.replace(/\.txt$/i, ''), kind: 'public' }));
 }
-function processRows(rows, cfg, known) {
+function processRows(rows, cfg, known, range = Engine.collectionWindow(), skipped = {}) {
   const added = [];
   for (const row of rows) {
     if (!row.title && !row.text && !row.company) continue;
@@ -132,6 +134,12 @@ function processRows(rows, cfg, known) {
       !/实习|招聘|招募|岗位|投递|intern/i.test(row.title + ' ' + row.text)
     )
       continue;
+    if (!Engine.permitted(row, cfg)) continue;
+    const issue = Engine.dateIssue(row, range);
+    if (issue) {
+      skipped[issue] = (skipped[issue] || 0) + 1;
+      continue;
+    }
     const j = Engine.parse(row, cfg);
     if (!j) continue;
     if (row.url) j.url = row.url;
@@ -144,7 +152,7 @@ function processRows(rows, cfg, known) {
       row.role,
       row.pay,
       row.duties,
-      row.date,
+      j.date,
     ]
       .join('|')
       .replace(/\s/g, '');
@@ -156,7 +164,7 @@ function processRows(rows, cfg, known) {
   }
   return added;
 }
-const day = (d) => Engine.month(d) + '-' + String(d.getDate()).padStart(2, '0');
+const { day } = Engine;
 function due(d, time, previous) {
   return (
     previous !== day(d) &&
@@ -171,10 +179,11 @@ function start() {
     : { cfg: null, jobs: [], status: { errors: [], sources: [], added: 0, files: 0 } };
   state.status.bridgeInstalled = bridge.available();
   let scanning = null;
-  async function receive(input, cfg) {
-    const result = await bridge.enrich(input, cfg, article);
+  async function receive(input, cfg, range = Engine.collectionWindow()) {
+    const result = await bridge.enrich(input, cfg, article, undefined, range);
     if (cfg !== state.cfg) throw Error('设置已变更');
-    const candidates = processRows(result.rows, cfg, new Set());
+    const before = result.dates.undated + result.dates.outside;
+    const candidates = processRows(result.rows, cfg, new Set(), range, result.dates);
     const known = new Set(state.jobs.map((j) => j.id));
     const added = candidates.filter((j) => !known.has(j.id));
     state.jobs.unshift(...added);
@@ -184,7 +193,8 @@ function start() {
     return {
       added: added.length,
       duplicates: candidates.length - added.length,
-      skipped: Math.max(0, result.rows.length - candidates.length),
+      dates: result.dates,
+      skipped: Math.max(0, result.rows.length - candidates.length + before - result.dates.undated - result.dates.outside),
       pending: result.pending.length,
     };
   }
@@ -193,8 +203,10 @@ function start() {
     if (!cfg?.contacts.length || !cfg.autoWeixin || !bridge.available()) return;
     const stamp = () => new Date().toLocaleString('zh-CN', { hour12: false });
     try {
+      const range = Engine.collectionWindow();
       const response = await bridge.worker({
         op: 'scan',
+        range,
         contacts: cfg.contacts,
         anchors: state.anchors || {},
         scrollWindow: cfg.scrollWindow !== false,
@@ -207,15 +219,15 @@ function start() {
       const prior = new Set(state.checkedMessages || []);
       const records = [];
       for (const [source, r] of results)
-        for (const text of r.texts) {
+        for (const { text, messageDate } of r.messages) {
           const key = crypto
             .createHash('sha256')
-            .update(JSON.stringify([source, text]))
+            .update(JSON.stringify([source, text, messageDate]))
             .digest('hex');
-          if (!prior.has(key)) records.push({ source, kind: 'contact', text });
+          if (!prior.has(key)) records.push({ source, kind: 'contact', text, messageDate });
           prior.add(key);
         }
-      const stats = records.length ? await receive(records, cfg) : { added: 0 };
+      const stats = records.length ? await receive(records, cfg, range) : { added: 0 };
       if (state.cfg !== cfg) return;
       state.checkedMessages = [...prior].slice(-10000);
       const anchors = new Map(Object.entries(state.anchors || {}));
@@ -225,6 +237,7 @@ function start() {
         last: stamp(),
         state: response.state,
         added: stats.added,
+        dates: stats.dates,
         details: results.map(([source, r]) => ({ source, mode: r.mode })),
       };
       if (results.length) state.status.lastReadable = stamp();
@@ -251,6 +264,7 @@ function start() {
   }
   let running;
   async function collect() {
+    const range = Engine.collectionWindow();
     const cfg = state.cfg || defaults,
       errors = [],
       sources = new Set(),
@@ -304,12 +318,12 @@ function start() {
         );
     });
     for (const r of rows) if (r.kind === 'contact') sources.add(r.source);
-    const enriched = await bridge.enrich(rows, cfg, article);
+    const enriched = await bridge.enrich(rows, cfg, article, undefined, range);
     const latest = state.cfg || defaults;
     if (state.cfg && state.cfg !== cfg) return state;
     bridge.keepPending(state, enriched.pending, latest);
     const excluded = rows.filter((r) => r.kind === 'public' && !Engine.permitted(r, latest)).length;
-    const added = processRows(enriched.rows, latest, new Set(state.jobs.map((j) => j.id)));
+    const added = processRows(enriched.rows, latest, new Set(state.jobs.map((j) => j.id)), range, enriched.dates);
     state.jobs.unshift(...added);
     const d = new Date();
     state.status = {
@@ -320,6 +334,7 @@ function start() {
       added: added.length,
       files: names.length,
       excluded,
+      dates: enriched.dates,
       errors,
       sources: [...sources],
     };
@@ -422,11 +437,11 @@ function start() {
           return send(200, { ok: true });
         }
         if (url === '/api/attachment') {
-          const { source, ext, data } = JSON.parse(body);
+          const { source, ext, data, messageDate } = JSON.parse(body);
           const cfg = state.cfg;
           if (!cfg?.contacts.includes(source) || typeof data !== 'string') return send(400, {});
           const rows = await bridge.extract(source, ext, Buffer.from(data, 'base64'));
-          return send(200, await receive(rows, cfg));
+          return send(200, await receive(rows.map((r) => ({ ...r, messageDate })), cfg));
         }
         if (url === '/api/settings') {
           const cfg = { ...defaults, ...JSON.parse(body) };
@@ -457,12 +472,12 @@ function start() {
           return send(200, { ok: true });
         }
         if (url === '/api/contact') {
-          const { source, text } = JSON.parse(body);
+          const { source, text, messageDate } = JSON.parse(body);
           const cfg = state.cfg || defaults;
           if (typeof source !== 'string' || !cfg.contacts.includes(source) || typeof text !== 'string')
             return send(400, {});
           const rows = Engine.contactRows(source, text);
-          return send(200, await receive(rows, cfg));
+          return send(200, await receive(rows.map((r) => ({ ...r, messageDate })), cfg));
         }
         if (url === '/api/collect') {
           await run();
