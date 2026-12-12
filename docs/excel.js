@@ -9,7 +9,7 @@ async function openExcel(dropped = []) {
     <button id="dropFile" ${warning ? 'disabled' : ''}>${icon('sheet',30)}<strong>选择表格或拖到这里</strong>
       <span>支持多个 .xlsx、.xls 或 .csv 文件，每个不超过 8 MB</span></button>
     <input type="file" id="workbooks" hidden multiple accept=".xlsx,.xls,.csv">
-    <div class="importNote">发布版在浏览器本地读取表格，不会上传文件。请使用带有公司、岗位、城市等表头的表格。</div>
+    <div class="importNote">发布版在浏览器本地读取表格，不会上传文件。支持常规表格、合并单元格汇总表，也会尝试从无表头内容中识别岗位。</div>
     <div id="fileInfo" role="status">${warning}</div>
     <div class="dateLine"><div><b>最近一个月</b><small>${range.start} 至 ${range.end}</small></div>
     <label>补填空缺的发布日期<input type="date" id="fallbackDate" min="${range.start}" max="${range.end}"></label></div>
@@ -94,7 +94,7 @@ async function openExcel(dropped = []) {
           : await (async () => { const res = await fetch('/api/excel?ext='+ext, {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file}); const data = await res.json(); if (!res.ok) throw Error(data.error || '读取失败'); return data; })();
         for (const sheet of result.sheets) {
           const name = file.name+' · '+sheet.name;
-          const detail = !sheet.columns.length ? '未识别到公司或岗位列，请核对表头' : !sheet.rows.length ? '未找到数据行' : `${sheet.blocks || sheet.rows.length} 条记录 · ${sheet.rows.length} 个岗位${sheet.digestDate ? ' · 汇总日期 ' + sheet.digestDate : ''}`;
+          const detail = !sheet.rows.length ? '未能从工作表内容识别岗位信息' : `${sheet.blocks || sheet.rows.length} 条记录 · ${sheet.rows.length} 个岗位${sheet.digestDate ? ' · 汇总日期 ' + sheet.digestDate : ''}`;
           notes.push(`${name}　${detail}`);
           for (const r of sheet.rows) rows.push({...r, source:`${name} · 第 ${r.line} 行`});
         }

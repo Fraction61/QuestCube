@@ -2,7 +2,7 @@
 
 **网页版（GitHub Pages）：** https://fraction61.github.io/QuestCube/
 
-网页版是独立静态副本，访客的魔方和岗位数据保存在各自浏览器中。Excel 文件由浏览器本地读取；发布版适用于包含“公司”和“岗位”列的标准表格。完整版本地版仍使用 `public/` 与 Node/Python 表格解析服务。
+网页版是独立静态副本，访客的魔方和岗位数据保存在各自浏览器中。Excel 文件由浏览器本地读取；识别常见字段名、合并单元格汇总表，并会尝试从无表头内容推断岗位。完整版本地版仍使用 `public/` 与 Node/Python 表格解析服务。
 
 GitHub Pages 从 `main` 分支的 `/docs` 目录发布；网页源码位于 `docs/`，本地版位于 `public/`。
 

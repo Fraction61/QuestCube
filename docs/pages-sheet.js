@@ -4,61 +4,89 @@ async function parsePagesWorkbook(file) {
   const bytes = await file.arrayBuffer();
   const book = XLSX.read(bytes, { type: 'array', cellDates: true });
   const aliases = {
-    company: ['公司', '公司名称', '公司名', '企业', '机构', '单位', '招聘单位', 'company', 'employer'],
-    role: ['岗位', '职位', '岗位名称', '职位名称', '实习岗位', '招聘岗位', '招聘职位', 'position', 'role', 'title'],
-    category: ['领域分类', '职能类别', '岗位类别', '岗位类型', '职位类别', '职位类型', '分类', 'category'],
-    field: ['细分方向', '研究方向', '方向', '领域', 'field'],
-    city: ['工作城市', '工作地点', '地点', '城市', '实习地点', '地区', 'city', 'location'],
-    pay: ['薪资待遇', '实习薪资', '薪资范围', '日薪', '薪资', '薪酬', '待遇', 'pay', 'salary'],
-    attendance: ['出勤', '实习时间', '到岗要求', '实习时长', '每周出勤', 'attendance'],
-    experience: ['学历要求', '专业要求', '经验要求', '院校要求', '年级要求', 'experience'],
-    skills: ['岗位要求', '招聘要求', '职位要求', '任职要求', '技能要求', 'requirements'],
-    duties: ['工作职责', '岗位职责', '职位描述', '工作内容', '岗位描述', 'description'],
-    exam: ['面试', '笔试', '招聘流程', 'exam'],
-    date: ['发布日期', '发布时间', '信息发布日', '日期', 'date', 'published'],
-    application: ['投递方式', '投递链接', '网申链接', '报名链接', '申请链接', '投递地址', 'application'],
-    url: ['岗位链接', '职位链接', '详情链接', '原文链接', 'url'],
+    combined: ['公司及岗位名称', '公司及岗位', '公司和岗位', '公司与岗位', '公司/岗位', '公司名称及岗位名称', '公司及职位名称', '企业及岗位名称'],
+    summary: ['招聘详情', '招聘信息', '岗位详情', '职位详情', '招聘简章', '实习详情'],
+    company: ['公司', '公司名称', '公司名', '机构', '企业', '企业名称', '招聘公司', '单位', '招聘单位', '实习单位', '公司简称', '所属公司', '公司/机构', '机构名称', '企业全称', '用人单位', '企业简称', '公司全称', 'company', 'employer'],
+    role: ['实习岗位', '岗位', '职位方向', '招聘职位名称', '岗位/职位', '招聘岗位名称', '实习岗位名称', '招聘方向', '岗位名称', '招聘岗位', '职位', '职位名称', '招聘职位', '实习职位', 'position', 'role', 'title'],
+    category: ['领域分类', '大类', '职能类别', '岗位大类', '岗位类别', '岗位类型', '职位类别', '职位类型', '实习类型', '职位大类', 'category'],
+    city: ['工作城市', '工作地点', '地点', '城市', '实习地点', '实习城市', '地区', '所在城市', '可选城市', '工作地', '实习地', '城市/地区', 'city', 'location'],
+    field: ['细分方向', '研究方向', '方向', '领域', '细分领域', 'field'],
+    pay: ['薪资待遇', '实习待遇', '实习薪资', '薪资范围', '实习日薪', '薪资水平', '薪酬待遇', '待遇', '工资', '实习工资', '日薪', '薪资', '薪酬', '薪水', '实习补贴', '补贴', 'pay', 'salary'],
+    attendance: ['出勤', '实习时间', '到岗要求', '实习时长', '实习周期', '每周出勤', '到岗时间', '每周到岗', '每周天数', '实习期限', '每周工作天数', '远程', '是否远程', '每周实习天数', '实习月数', 'attendance'],
+    experience: ['学历', '学历要求', '经验', '院校', '专业要求', '学校要求', '专业', '经验要求', '院校要求', '年级要求', '毕业时间', '专业限制', '工作经验', 'experience'],
+    skills: ['岗位要求', '招聘要求', '职位要求', '任职要求', '任职资格', '技能要求', '技能', '任职条件', '要求', '岗位需求', 'skills', 'requirements'],
+    duties: ['工作职责', '岗位职责', '职位描述', '职责', '实习内容', '工作内容', '岗位描述', '工作描述', '主要职责', '工作职责描述', '职责描述', 'duties', 'description'],
+    exam: ['面试', '笔试', '考核方式', '面试流程', '招聘流程', '笔试面试', 'exam'],
+    date: ['日期', '信息发布日', '招聘发布日期', '发布日期时间', '发布日', '发布时间', '发布日期', '信息日期', '岗位发布日期', 'date', 'published'],
+    application: ['投递链接', '网申地址', '网申链接', '报名链接', '职位链接', '岗位链接', '投递地址', '申请链接', '申请地址', '投递方式', '招聘链接', '详情链接', '原文链接', '链接', 'url'],
   };
   const normalize = value => String(value ?? '').replace(/[（(【].*?[】)）]|[\s:：*]/g, '').toLowerCase();
   const fields = Object.keys(aliases);
   const lookup = new Map(fields.flatMap(key => aliases[key].map(name => [normalize(name), key])));
+  const labeled = /(?:发布日期|发布时间|发布于|公司名称?|岗位名称?|职位名称?|工作地点|实习地点|城市|薪资|投递方式|岗位职责|任职要求)[：:\s]/;
+  const roleSignal = /实习|intern|招聘|分析师|研究员|工程师|产品经理|运营|开发|助理|顾问|实习生/i;
+  function parseCombined(value, extra, mapped = {}) {
+    const text = [value, ...extra, mapped.summary, mapped.duties, mapped.skills, mapped.experience, mapped.attendance].filter(Boolean).join('\n');
+    const lines = String(value || '').split(/[\r\n]+/).map(x => x.trim()).filter(Boolean);
+    const explicit = (name) => text.match(new RegExp('(?:^|[\\n；;])\\s*' + name + '[：:]\\s*([^\\n；;]+)', 'i'))?.[1]?.trim() || '';
+    let company = mapped.company || explicit('公司|机构|企业|单位');
+    let role = mapped.role || explicit('实习岗位|招聘岗位|岗位名称|职位名称|岗位|职位');
+    if (!company && lines.length) company = lines.find(x => !labeled.test(x) && !roleSignal.test(x) && !/^https?:/i.test(x)) || '';
+    if (!role) role = lines.find(x => roleSignal.test(x) && !/岗位要求|任职要求|招聘要求|实习时间/.test(x)) || '';
+    if (!role && lines.length > 1) role = lines.find(x => x !== company && !labeled.test(x) && x.length < 100) || '';
+    if (company.includes('｜') || company.includes('|') || company.includes('—')) {
+      const parts = company.split(/\s*[｜|—]\s*/);
+      if (parts.length > 1) { company = parts[0]; role ||= parts.slice(1).join(' '); }
+    }
+    const read = key => mapped[key] || explicit(({city:'工作城市|工作地点|实习地点|地点|城市',field:'细分方向|研究方向|方向',pay:'薪资待遇|实习薪资|薪资|薪酬|日薪|待遇',date:'发布日期|发布时间|信息发布日|日期',application:'投递方式|投递链接|网申链接|申请链接',category:'岗位类别|岗位类型|领域分类|大类'})[key] || '(?!)');
+    const url = mapped.url || text.match(/https?:\/\/[^\s<>"'，。；、]+/i)?.[0] || '';
+    const out = { ...mapped, company: company || '公司待确认', role: role || lines[0] || '实习岗位待确认', city: read('city'), field: read('field'), pay: read('pay'), date: read('date'), application: read('application'), url, text, roleContext: [role, mapped.duties].filter(Boolean).join('\n') };
+    if (read('category')) out.types = read('category').split(/[,，、；;/\n]+/).filter(Boolean);
+    for (const key of ['summary','category','url']) if (key === 'summary' || !out[key]) delete out[key];
+    return out;
+  }
   const sheets = [];
   for (const sheet of book.Workbook.Sheets || []) {
     if (sheet.Hidden) continue;
     const ws = book.Sheets[sheet.name];
     const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: false });
+    // SheetJS leaves merged cells empty; expand their displayed value across the merged range.
+    for (const merge of ws['!merges'] || []) {
+      const value = matrix[merge.s.r]?.[merge.s.c] ?? '';
+      for (let r = merge.s.r; r <= merge.e.r; r++) for (let c = merge.s.c; c <= merge.e.c; c++) {
+        matrix[r] ||= []; if (matrix[r][c] === '') matrix[r][c] = value;
+      }
+    }
     const headerIndex = matrix.findIndex(row => {
-      const found = row.map(v => lookup.get(normalize(v))).filter(Boolean);
-      return found.includes('company') && found.includes('role');
+      const found = [...new Set(row.map(v => lookup.get(normalize(v))).filter(Boolean))];
+      return found.length >= 2 && found.some(k => ['company','role','combined'].includes(k));
     });
-    if (headerIndex < 0) {
-      sheets.push({ name: sheet.name, columns: [], rows: [], blocks: 0, digestDate: '' });
-      continue;
-    }
-    const headers = matrix[headerIndex].map(v => lookup.get(normalize(v)) || null);
-    const columns = matrix[headerIndex].filter(v => lookup.has(normalize(v))).map(String);
     const rows = [];
-    let lastCompany = '';
-    for (let i = headerIndex + 1; i < matrix.length && rows.length < 10000; i++) {
-      const cells = matrix[i];
-      if (!cells.some(v => String(v).trim())) continue;
-      const row = {};
-      headers.forEach((key, col) => {
-        const value = String(cells[col] ?? '').trim();
-        if (!key || !value) return;
-        row[key] = row[key] ? row[key] + '\n' + value : value;
-      });
-      if (row.company) lastCompany = row.company;
-      else if (row.role) row.company = lastCompany;
-      if (!row.company || !row.role) continue;
-      if (row.category) row.types = row.category.split(/[,，、；;/\n]+/).filter(Boolean);
-      delete row.category;
-      row.text = Object.entries(row).filter(([key, value]) => key !== 'text' && value && key !== 'types').map(([key, value]) => `${key}：${value}`).join('\n');
-      row.sheet = sheet.name;
-      row.line = i + 1;
-      rows.push(row);
+    let headers = [], columns = [];
+    if (headerIndex >= 0) {
+      headers = matrix[headerIndex].map(v => lookup.get(normalize(v)) || null);
+      columns = matrix[headerIndex].filter(v => lookup.has(normalize(v))).map(String);
+      for (let i = headerIndex + 1; i < matrix.length && rows.length < 10000; i++) {
+        const cells = matrix[i]; if (!cells.some(v => String(v).trim())) continue;
+        const mapped = {};
+        headers.forEach((key, col) => { const value=String(cells[col] ?? '').trim(); if (key && value) mapped[key]=mapped[key] ? mapped[key]+'\n'+value : value; });
+        const extras = cells.filter((v,col) => !headers[col] && String(v).trim()).map(String);
+        const row = mapped.combined ? parseCombined(mapped.combined, extras, mapped) : parseCombined('', extras, mapped);
+        if (!row.company || !row.role || row.role === '实习岗位待确认') continue;
+        row.sheet=sheet.name; row.line=i+1; rows.push(row);
+      }
+    } else {
+      // Headerless sheets are read as content: infer postings from job-like rows instead of rejecting the sheet.
+      for (let i=0; i<matrix.length && rows.length<10000; i++) {
+        const cells=matrix[i].map(v=>String(v??'').trim()).filter(Boolean);
+        if (!cells.length) continue;
+        const combined=cells.join('\n');
+        if (!roleSignal.test(combined) || /表头|招聘汇总|实习汇总表|发布日期说明/.test(combined)) continue;
+        const row=parseCombined(combined,[]);
+        row.sheet=sheet.name; row.line=i+1; rows.push(row);
+      }
     }
-    sheets.push({ name: sheet.name, columns, rows, blocks: rows.length, digestDate: '' });
+    sheets.push({name:sheet.name,columns,rows,blocks:rows.length,digestDate:''});
   }
-  return { sheets };
+  return {sheets};
 }
