@@ -1,4 +1,4 @@
-# QuestCube · 实习信息魔方
+# QuestCube
 
 **网页版（GitHub Pages）：** https://fraction61.github.io/QuestCube/
 
