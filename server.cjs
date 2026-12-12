@@ -6,6 +6,7 @@ const { spawn } = require('node:child_process');
 const Engine = require('./public/engine.js');
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 4317);
+const publicShare = process.env.QUESTCUBE_PUBLIC_SHARE === '1';
 const data = path.join(process.env.INTERN_CUBE_STORE || __dirname, 'data');
 const legacy = path.join(data, 'collector.json');
 const store = path.join(data, 'excel.json');
@@ -46,13 +47,13 @@ function start() {
   fs.mkdirSync(data, {recursive: true});
   // Migrate only filters and previously archived jobs. The old file is kept for rollback.
   const file = fs.existsSync(store) ? store : legacy;
-  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
+  const saved = !publicShare && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
   const state = { cfg: filters(saved.cfg || {}), jobs: saved.jobs || [] };
   function persist() {
     fs.writeFileSync(store + '.tmp', JSON.stringify(state));
     fs.renameSync(store + '.tmp', store);
   }
-  if (!fs.existsSync(store)) persist();
+  if (!publicShare && !fs.existsSync(store)) persist();
   const assets = new Set(['index.html','mark.svg','style.css','app.js','engine.js','demo.js','excel.js']);
   const types = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};
   const server = http.createServer(async (req, res) => {
@@ -61,8 +62,9 @@ function start() {
       res.end(JSON.stringify(body));
     }
     try {
-      if (req.headers.host !== host + ':' + port ||
-          (req.headers.origin && req.headers.origin !== 'http://' + host + ':' + port)) return send(403, {});
+      if (!publicShare && (req.headers.host !== host + ':' + port ||
+          (req.headers.origin && req.headers.origin !== 'http://' + host + ':' + port))) return send(403, {});
+      if (publicShare && req.headers.origin && !req.headers.origin.startsWith('https://')) return send(403, {});
       const url = new URL(req.url, 'http://' + host);
       const asset = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       if (req.method === 'GET' && assets.has(asset)) {
@@ -74,7 +76,7 @@ function start() {
       }
       if (req.method === 'GET' && url.pathname === '/api/state')
         return send(200, {...state, excel:fs.existsSync(python),
-          prepared:fs.existsSync(prepared) ? JSON.parse(fs.readFileSync(prepared, 'utf8')) : undefined});
+          prepared:!publicShare && fs.existsSync(prepared) ? JSON.parse(fs.readFileSync(prepared, 'utf8')) : undefined});
       if (req.method !== 'POST' || !['/api/settings', '/api/excel'].includes(url.pathname)) return send(404, {});
       const excel = url.pathname === '/api/excel';
       if (req.headers['content-type'] !== (excel ? 'application/octet-stream' : 'application/json')) return send(415, {});
@@ -93,8 +95,7 @@ function start() {
       }
       const cfg = JSON.parse(blob.toString('utf8'));
       if (!Array.isArray(cfg.categories) || !cfg.categories.every(x => typeof x === 'string')) return send(400, {});
-      state.cfg = filters(cfg);
-      persist();
+      if (!publicShare) { state.cfg = filters(cfg); persist(); }
       send(200, {ok:true});
     } catch (e) { send(400, {error:e.message}); }
   });

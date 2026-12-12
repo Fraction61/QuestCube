@@ -1,8 +1,8 @@
 {
   "name": "quest-cube",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "private": true,
-  "description": "Local internship browser with a three-dimensional cube interface",
+  "description": "Local-first internship organizer with optional temporary public sharing",
   "license": "MIT",
   "engines": {"node": ">=20"},
   "scripts": {"start":"node server.cjs", "test":"node --test tests/core.test.cjs"}
