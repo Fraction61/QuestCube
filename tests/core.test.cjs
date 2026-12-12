@@ -1,8 +1,9 @@
 const test = require('node:test'),
   assert = require('node:assert/strict');
-const { size, snap, parse } = require('../public/engine.js');
-const { preview, destinations, layout } = require('../public/engine.js');
-const { collectionWindow, dateOnly } = require('../public/engine.js');
+const Engine = require('../public/engine.js');
+const { size, snap, parse } = Engine;
+const { preview, destinations, layout } = Engine;
+const { collectionWindow, dateOnly } = Engine;
 const range = collectionWindow(new Date(2026, 11, 12));
 test('square limits and exact half-column release', () => {
   assert.deepEqual(
@@ -40,21 +41,21 @@ test('calendar month clamps the start at the preceding month end and crosses yea
   assert.equal(dateOnly('2026-11'), '');
   assert.equal(dateOnly('2026/11/9 10:00'), '2026-11-09');
 });
-test('workbook rows respect filters, cross-category faces, original dates and prior imports', () => {
+test('workbook rows accept any publication date while respecting filters and prior imports', () => {
   const cfg = {categories:['行研','量化','商业分析'],cities:'上海，北京', companies:'测试'};
   const row = {company:'测试证券',role:'半导体行研及量化实习',city:'上海',pay:'200元/天',date:range.start,url:'https://example.org/jobs'};
   const candidates = [row, {...row, source:'另一个文件'}, {...row,date:'2026-11-11'},
     {...row,date:'2026-12-13'}, {...row,city:'杭州'}, {...row,company:'其他公司'},
     {...row,role:'运营助理'}, {...row,date:''}, {...row,date:'错误日期'}];
   const result = preview(candidates,cfg,[],range.end,range);
-  assert.deepEqual(result.map(r=>r.reason),['','重复岗位','超出最近一个月','超出最近一个月','城市不符','公司不符','大类不符','','日期不明']);
+  assert.deepEqual(result.map(r=>r.reason),['','重复岗位','','','城市不符','公司不符','大类不符','','']);
   const j = result[0].job;
   assert.equal(j.month,'2026-11');
   assert.equal(j.pay,'200/天');
   assert.equal(j.url,row.url);
   assert.deepEqual(destinations(j,layout(cfg)),[0,1,5]);
   assert.equal(preview([row],cfg,[j],'',range)[0].reason,'重复岗位');
-  assert.equal(preview([{...row,date:'',text:'投递截止日期：2026-11-19'}],cfg,[],'',range)[0].reason,'日期不明');
+  assert.equal(preview([{...row,date:'',text:'投递截止日期：2026-11-19'}],cfg,[],'',range)[0].reason,'');
 });
 test('custom category and unclassified rows survive without a preset filter',()=>{
   const rows = preview([{role:'业务实习',types:['文创']},{role:'实习生'}],{},[],range.end,range);
@@ -71,7 +72,42 @@ test('digest date is a fallback and category matching ignores eligibility and ap
   assert.equal(a.job.dateSource, '汇总日期');
   assert.deepEqual(a.job.labels, ['策略研究','量化研究']);
   assert.deepEqual(destinations(a.job,layout(cfg)), [1,2,5]);
-  assert.equal(b.reason,'超出最近一个月');
+  assert.equal(b.reason,'');
   assert.equal(c.job.date,'2026-12-01');
   assert.equal(c.job.dateSource,undefined);
+});
+
+test('suggested job types recognize roles from the December internship digest', () => {
+  const examples = [
+    ['Trainee Broker, Derivatives', ['衍生品与交易']],
+    ['量化策略实习生', ['量化研究', '策略研究']],
+    ['AI算法实习生', ['AI与算法']],
+    ['行业研究岗（2028届）', ['行业研究']],
+    ['人工智能方向实习生', ['AI与算法']],
+    ['外企咨询实习｜工作组直招', ['咨询']],
+    ['医疗赛道FA日常实习生', ['一级市场', '投资银行']],
+    ['商分实习 · 中东配送商业分析实习生', ['商业分析']],
+    ['PE 科技投资团队实习生', ['一级市场']],
+    ['投资实习生', ['一级市场']],
+    ['日常实习生分析师（科技/出海/AI方向）', ['AI与算法', '海外市场与出海']],
+    ['管理咨询实习生', ['咨询']],
+    ['固定收益事业部 金融市场部 实习生', ['固定收益', '金融市场']],
+    ['消费产业投资方向实习生', ['一级市场']],
+    ['固定收益部日常实习生', ['固定收益']],
+    ['债券团队实习生', ['固定收益']],
+    ['实习分析师FA', ['一级市场', '投资银行']],
+    ['研究部实习生（消费行业）', ['行业研究']],
+    ['研究部AI实习生', ['AI与算法']],
+    ['策略组实习生', ['策略研究']],
+    ['Off-cycle Intern（美元组）', ['一级市场']],
+    ['固收 Corporate Solution Team实习生', ['固定收益', '金融市场']],
+    ['资管部 多资产研究实习生', ['资产管理', '多资产配置']],
+  ];
+  for (const [role, expected] of examples) {
+    const result = Engine.parse({ role, roleContext: role, kind: 'excel' });
+    for (const type of expected) {
+      assert.ok(Engine.suggestions.includes(type), `missing selectable type: ${type}`);
+      assert.ok(result.labels.includes(type), `${role} should match ${type}`);
+    }
+  }
 });

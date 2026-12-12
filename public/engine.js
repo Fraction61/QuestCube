@@ -2,11 +2,11 @@
 (function (root) {
   const categories = ['行业研究', '量化研究', '策略研究', '投资银行', '资产管理', '跨类岗位'];
   const rules = [
-    /行业研究|(?<!进)行研|行业分析|行业趋势跟踪|产业研究|产业分析|证券研究|基本面研究/,
-    /量化|高频交易|因子研究|算法交易|quant/i,
-    /策略组|量化策略|策略研究|策略分析|宏观|战略研究|资产配置|策略实习/,
-    /投资银行|投行|并购|IPO|股权融资|债券承销/i,
-    /资产管理|资管|基金研究|投资助理|投资研究|固收|风控|投研|基金经理|私募股权/,
+    /行业研究|(?<!进)行研|行业分析|行业趋势跟踪|产业研究|产业分析|证券研究|基本面研究|行业研究岗|行业研究部|消费行业|消费研究|行业跟踪|industry research/i,
+    /量化|高频交易|因子研究|算法交易|quantitative?|systematic trading/i,
+    /策略组|量化策略|策略研究|策略分析|宏观|战略研究|资产配置|策略实习|investment strategy|multi.asset/i,
+    /投资银行|投行|并购|IPO|股权融资|债券承销|财务顾问|\bFA\b|ECM|DCM|corporate finance|investment banking/i,
+    /资产管理|资管|基金研究|投资助理|投资研究|固收|风控|投研|基金经理|私募股权|多资产|portfolio management/i,
   ];
   const split = (s) =>
     String(s || '')
@@ -52,13 +52,18 @@
   }
   const extraRules = new Map([
     ['买方研究', /买方研究|买方投研|买方行研|买方分析/],
-    ['一级市场', /一级市场|风险投资|创业投资|股权投资|私募股权|\b(?:VC|PE|FA)\b/i],
-    ['咨询', /管理咨询|战略咨询|咨询顾问|咨询实习|咨询分析|商业咨询|咨询岗/],
-    ['商业分析', /商业分析|商分|business analys/i],
-    ['数据分析', /数据分析|数据科学|数据.{1,3}分析报告|data analys/i],
+    ['一级市场', /一级市场|风险投资|创业投资|股权投资|私募股权|产业投资|投资实习|投资方向|投资分析|投资助理|投资团队|美元组|USD group|investment intern|investment analyst|\b(?:VC|PE|FA)\b|venture capital|private equity/i],
+    ['咨询', /管理咨询|战略咨询|咨询顾问|咨询实习|咨询分析|商业咨询|咨询岗|management consulting|strategy consulting/i],
+    ['商业分析', /商业分析|商分|经营分析|商业策略|business analys|business intelligence/i],
+    ['数据分析', /数据分析|数据科学|数据.{1,3}分析报告|data analys|data science/i],
     ['产品经理', /产品经理|产品实习|产品助理|产品策划/],
     ['风险管理', /风险管理|风险控制|风控|信用风险/],
-    ['固定收益', /固定收益|固收|债券研究|债券团队/],
+    ['固定收益', /固定收益|固收|债券研究|债券团队|债券|利率研究|信用研究|fixed income|rates research/i],
+    ['AI与算法', /人工智能|\bAI\b|算法工程|算法研究|机器学习|深度学习|强化学习|大模型|生成式AI|\b(?:LLM|NLP|CV)\b|machine learning|deep learning|reinforcement learning|large language model/i],
+    ['衍生品与交易', /衍生品|derivatives?|trainee broker|broker|销售交易|交易员|做市|期权|期货|swap|trading desk/i],
+    ['金融市场', /金融市场|资本市场|金融产品|corporate solution|sales.?and.?trading/i],
+    ['多资产配置', /多资产|资产配置|multi.asset|portfolio construction|portfolio allocation/i],
+    ['海外市场与出海', /出海|海外市场|海外业务|国际业务|overseas|global markets/i],
     ['市场营销', /市场营销|品牌营销|市场推广|营销实习/],
     ['财务审计', /财务|审计|会计/],
   ]);
