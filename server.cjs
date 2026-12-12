@@ -60,6 +60,15 @@ function article(html, url) {
   const date = Engine.dateOnly(byId('publish_time')) || Engine.dateOnly(
     html.match(/\b(?:var\s+ct|create_time|publish_time|oriCreateTime)["']?\s*[:=]\s*["']?(\d{10}(?:\d{3})?)\b/)?.[1],
   );
+  // A guide to obtaining a separate workbook is not itself a vacancy.
+  const guide = /汇总表|岗位表|招聘表/.test(title + content) &&
+    /(?:进群|加群|入群).{0,12}(?:领取|查看|获取)|(?:领取|获取).{0,12}(?:进群|加群|入群)/.test(content) &&
+    !/岗位职责|任职要求|岗位要求|实习职责|工作职责|每周.{0,6}[天日]|(?:岗位|职位|公司名)[：:]/.test(content);
+  if (guide) {
+    const keyword = content.match(/回复[：:\s「“]+([\u3400-\u9fffA-Za-z0-9]{1,12})(?=[\s」”。，]|$)/)?.[1];
+    const hint = keyword ? `文中提示回复「${keyword}」后进群领取表格` : '文中提示进群获取表格';
+    return [{ source, kind: 'public', title, date, url, guide: hint }];
+  }
   return content
     .split(/\n(?:[-—]{3,}\n|(?=(?:公司名称|公司名|公司)[：:]))/)
     .filter((v) => v.trim())
@@ -127,7 +136,7 @@ function decode(raw, source) {
 function processRows(rows, cfg, known, range = Engine.collectionWindow(), skipped = {}) {
   const added = [];
   for (const row of rows) {
-    if (!row.title && !row.text && !row.company) continue;
+    if (row.guide || (!row.title && !row.text && !row.company)) continue;
     if (
       !row.company &&
       !row.role &&
@@ -207,18 +216,24 @@ function start() {
     const details = Engine.articleURLs(cfg.articleLinks).urls.map((url, i) => {
       const rows = batch.rows.filter(row => row.url === url);
       if (!rows.length) return batch.details[i];
+      if (rows[0].guide && !Engine.dateIssue(rows[0], range)) {
+        const { source, title, date, guide } = rows[0];
+        return `${source} · ${date} · ${title} · ${guide}，暂无可直接导入的岗位明细`;
+      }
       const dates = {};
       const matches = processRows(rows, cfg, new Set(), range, dates);
       if (matches.some(j => !known.has(j.id))) return '已读取，有匹配岗位';
       if (matches.length) return '岗位已入库';
+      if (rows[0].guide) return Engine.dateIssue(rows[0], range) === 'outside' ? '超出最近一个月' : '无法确认发布日期';
       if (dates.outside) return '超出最近一个月';
       if (dates.undated) return '无法确认发布日期';
       return '已读取，未匹配招聘内容或筛选条件';
     });
-    const stats = await receive(batch.rows, cfg, range);
+    const guides = batch.rows.filter(row => row.guide && !Engine.dateIssue(row, range)).length;
+    const stats = await receive(batch.rows.filter(row => !row.guide), cfg, range);
     if (cfg !== state.cfg) throw Error('设置已变更');
     state.status.articleReport = {
-      ...stats, total: batch.total, excluded: batch.excluded, failed: batch.failed, details,
+      ...stats, guides, total: batch.total, excluded: batch.excluded, failed: batch.failed, details,
       last: new Date().toLocaleString('zh-CN', { hour12: false }),
     };
     persist();

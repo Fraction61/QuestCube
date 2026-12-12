@@ -833,10 +833,15 @@ function showArticleReport(cfg) {
     return;
   }
   box.textContent = `${r.last} · 共 ${r.total} 篇 · 新增 ${r.added} 条岗位 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` +
-    dateSummary(r.dates) + ` · 清单外 ${r.excluded} 篇 · 读取失败 ${r.failed} 篇`;
+    dateSummary(r.dates) + (r.guides ? ` · 需另领表格 ${r.guides} 篇` : '') + ` · 清单外 ${r.excluded} 篇 · 读取失败 ${r.failed} 篇`;
   for (const [i, reason] of r.details.entries()) {
     const item = document.createElement('div');
-    item.textContent = `第 ${i+1} 条 · ${reason}`;
+    const link = document.createElement('a');
+    link.href = parsed.urls[i];
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = `第 ${i+1} 条原文`;
+    item.append(link, ` · ${reason}`);
     box.append(item);
   }
 }

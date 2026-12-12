@@ -79,3 +79,20 @@ test('article links deduplicate share fragments and flag account homepages', () 
   assert.deepEqual(parsed.urls, input.slice(1, 3));
   assert.deepEqual(parsed.invalid, input.slice(3));
 });
+
+test('workbook instructions are not vacancies, but real listings can also mention a group', async () => {
+  const { articles } = require('../bridge.cjs');
+  const range = collectionWindow(new Date(2026, 11, 12));
+  const cfg = { followed: '已关注', keywords: '实习' };
+  const html = extra => Buffer.from(`<h1 id="activity-name">实习汇总表</h1><span id="js_name">已关注</span>
+    <em id="publish_time">2026年12月11日 14:07</em>
+    <div id="js_content"><p>回复：招聘</p><p>进群领取表格</p>${extra}</div>`);
+  const input = 'https://mp.weixin.qq.com/s/guide\nhttps://mp.weixin.qq.com/s/vacancy';
+  const batch = await articles(input, cfg, article, async url => html(url.endsWith('guide') ? '' :
+    '<p>示例证券 行研实习</p><p>岗位职责：撰写研究报告</p>'));
+  assert.match(batch.rows[0].guide, /「招聘」/);
+  assert.equal(batch.rows[1].guide, undefined);
+  const jobs = processRows(batch.rows, cfg, new Set(), range);
+  assert.equal(jobs.length, 1);
+  assert.match(jobs[0].url, /vacancy$/);
+});
