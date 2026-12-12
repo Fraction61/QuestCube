@@ -1,6 +1,6 @@
 {
-  "name": "intern-cube",
-  "version": "2.1.0",
+  "name": "quest-cube",
+  "version": "2.1.1",
   "private": true,
   "description": "Local internship browser with a three-dimensional cube interface",
   "license": "MIT",

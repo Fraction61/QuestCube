@@ -234,7 +234,7 @@ function goBack() {
 function frame() {
   const c = current();
   $('#top').innerHTML =
-    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">实习魔方</button><i></i><button class="date" data-act="library">${icon(c.custom ? 'cube' : 'calendar', 17)}${esc(c.name)}${icon('down', 15)}</button></div><div class="line topactions">${c.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
+    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">QuestCube</button><i></i><button class="date" data-act="library">${icon(c.custom ? 'cube' : 'calendar', 17)}${esc(c.name)}${icon('down', 15)}</button></div><div class="line topactions">${c.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
   const hints =
     layer === 0
       ? [
@@ -803,7 +803,7 @@ function pending() {
 function backup() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }));
-  a.download = 'InternCube-' + Engine.month() + '.json';
+  a.download = 'QuestCube-' + Engine.month() + '.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }

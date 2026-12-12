@@ -98,7 +98,7 @@ function start() {
       send(200, {ok:true});
     } catch (e) { send(400, {error:e.message}); }
   });
-  server.listen(port, host, () => console.log(`InternCube http://${host}:${port}`));
+  server.listen(port, host, () => console.log(`QuestCube http://${host}:${port}`));
 }
 // Stage a spreadsheet supplied locally without exposing a filesystem reader over HTTP.
 async function prepare(file) {

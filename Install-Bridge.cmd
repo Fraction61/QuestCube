@@ -14,7 +14,7 @@ if errorlevel 1 goto error
 :deps
 "data\bridge-env\Scripts\python.exe" -m pip install --only-binary=:all: --disable-pip-version-check -r bridge\requirements.txt
 if errorlevel 1 goto error
-echo InternCube components installed. Restart the local service.
+echo QuestCube components installed. Restart the local service.
 exit /b 0
 :error
 echo Could not install the components. Check Python 3.12 x64 and network access.
