@@ -40,7 +40,7 @@ async function openExcel(dropped = []) {
     table.innerHTML = `<div class="excelScroll"><table><thead><tr><th><input id="allRows" type="checkbox" aria-label="全选可导入岗位"></th><th>公司 / 岗位</th><th>城市 / 薪资</th><th>日期</th><th>分类 / 跳过原因</th></tr></thead><tbody>${preview.slice(begin,end).map(({job:j,reason,line},i)=>
       `<tr class="${reason ? 'skipped' : ''}"><td><input type="checkbox" aria-label="选择第 ${line} 行" data-row="${begin+i}" ${reason ? 'disabled' : excluded.has(begin+i) ? '' : 'checked'}></td>
         <td><b>${esc(j.company)}</b>${j.highlight ? ` <mark>${esc(j.highlight)}</mark>` : ''}<small>${esc(j.title)}</small><small>${esc(j.source)}</small></td>
-        <td>${esc(j.city)}<small>${esc(j.pay)}</small></td><td>${esc(j.date || '缺少日期')}<small>${esc(j.dateSource || (j.date ? '发布日期' : ''))}</small></td>
+        <td>${esc(j.city)}<small>${esc(j.pay)}</small></td><td>${esc(j.date || '未标注 · 归入当前月')}<small>${esc(j.dateSource || (j.date ? '发布日期' : ''))}</small></td>
         <td>${esc(reason || j.labels.join('、') || '待分类')}</td></tr>`).join('')}</tbody></table></div>` +
       (pages>1 ? `<div class="pageBar"><button id="pagePrev" ${page===0?'disabled':''}>上一页</button>${page+1} / ${pages}<button id="pageNext" ${page+1>=pages?'disabled':''}>下一页</button></div>` : '');
     const all = $('#allRows');
