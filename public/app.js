@@ -7,6 +7,7 @@ const esc = (s) =>
     (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[x],
   );
 const paths = {
+  sheet: 'M4 3h16v18H4zM4 9h16M4 15h16M10 9v12',
   calendar: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18',
   down: 'M6 9l6 6 6-6',
   up: 'M6 15l6-6 6 6',
@@ -57,9 +58,13 @@ const cats = Engine.categories,
 let db = JSON.parse(localStorage.getItem(dataKey) || 'null') || {
   cubes: [],
   jobs: [],
-  cfg: { keywords: '实习', types: [], contacts: [], names: [], followed: '', feeds: '', time: '08:00' },
+  cfg: { categories: [], cities: '', companies: '' },
   active: 'demo',
 };
+function cleanConfig(cfg) {
+  return { categories: Engine.filters(cfg), cities: cfg.cities || '', companies: cfg.companies || '' };
+}
+db.cfg = cleanConfig(db.cfg);
 const mkCube = (id, name) => ({ id, name, faces: cats.map(() => []), colors: [0, 1, 2, 3, 4, 5] });
 const namesFor = (c) => c.layout || cats;
 const faceName = (i) => namesFor(current())[i] || '空白面';
@@ -68,6 +73,12 @@ const pages = (c) => Math.ceil((c.faces.length - 1) / 5);
 function visibleFaces(c) {
   const start = c.page ? c.page * 5 + 1 : 0;
   return [...Array.from({ length: 5 }, (_, k) => start + k).map((i) => (i < c.faces.length ? i : -1)), 5];
+}
+function monthLayout(month, cfg, incoming = []) {
+  if (Engine.filters(cfg).length) return Engine.layout(cfg);
+  const saved = db.jobs.filter(j => j.month === month);
+  const labels = [...saved, ...incoming].flatMap(jobNames);
+  return Engine.layout({ categories: [...cats, ...labels] });
 }
 function addTo(c, j) {
   const dest = Engine.destinations(j, namesFor(c));
@@ -143,7 +154,7 @@ let layer = 0,
   undo = JSON.parse(localStorage.getItem(dataKey + '-undo') || '[]'),
   redo = JSON.parse(localStorage.getItem(dataKey + '-redo') || '[]'),
   online = false,
-  status = {},
+  excelReady = false,
   hoverFace = -1;
 const stage = $('#stage'),
   dialog = $('#dialog'),
@@ -177,6 +188,7 @@ function travel(from, to) {
   const last = db.active;
   to.push(JSON.stringify(db));
   db = JSON.parse(from.pop());
+  db.cfg = cleanConfig(db.cfg);
   clip = null;
   save();
   pushConfig();
@@ -222,7 +234,7 @@ function goBack() {
 function frame() {
   const c = current();
   $('#top').innerHTML =
-    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">实习魔方</button><i></i><button class="date" data-act="library">${icon(c.custom ? 'cube' : 'calendar', 17)}${esc(c.name)}${icon('down', 15)}</button></div><div class="line topactions">${c.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
+    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">实习魔方</button><i></i><button class="date" data-act="library">${icon(c.custom ? 'cube' : 'calendar', 17)}${esc(c.name)}${icon('down', 15)}</button></div><div class="line topactions">${c.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
   const hints =
     layer === 0
       ? [
@@ -240,7 +252,7 @@ function frame() {
             ['back', '单击空白处返回'],
           ];
   $('#bottom').innerHTML =
-    `<div class="line tools">${button('settings', '采集与筛选设置', 'gear', 'round')}${button('undo', '撤销', 'undo', 'plain', undo.length ? '' : 'disabled')}${button('redo', '重做', 'redo', 'plain', redo.length ? '' : 'disabled')}</div><div class="hints">${hints.map(([k, s]) => `<span>${icon(k, 16)}${s}</span>`).join('<i></i>')}</div>${button('expand', '切换全屏', 'expand', 'round')}`;
+    `<div class="line tools">${button('settings', '导入与筛选设置', 'gear', 'round')}${button('undo', '撤销', 'undo', 'plain', undo.length ? '' : 'disabled')}${button('redo', '重做', 'redo', 'plain', redo.length ? '' : 'disabled')}</div><div class="hints">${hints.map(([k, s]) => `<span>${icon(k, 16)}${s}</span>`).join('<i></i>')}</div>${button('expand', '切换全屏', 'expand', 'round')}`;
 }
 function legend() {
   const c = current();
@@ -644,29 +656,15 @@ function paste() {
 function help() {
   modal(
     '使用帮助',
-    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>录入与采集</h3><p>齿轮中可以粘贴招聘原文、配置订阅和筛选。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。每行一个岗位，确认预览后按发布日期归档。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
   );
 }
 const checks = (a, checked, cls) =>
-  `<div class="options">${a.map((s, i) => `<label><input type="checkbox" class="${cls}" value="${esc(cls === 'contact' ? s : i)}" ${checked.includes(cls === 'contact' ? s : i) ? 'checked' : ''}>${esc(s)}</label>`).join('')}</div>`;
+  `<div class="options">${a.map((s, i) => `<label><input type="checkbox" class="${cls}" value="${esc(i)}" ${checked.includes(i) ? 'checked' : ''}>${esc(s)}</label>`).join('')}</div>`;
 const checked = (cls) =>
-  $$('.' + cls + ':checked').map((el) => (cls === 'contact' ? el.value : Number(el.value)));
+  $$('.' + cls + ':checked').map((el) => (Number(el.value)));
 const fieldInput = (name, title, value, placeholder = '', type = 'text') =>
   `<label>${title}<input id="${name}" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}"></label>`;
-function getLinks() {
-  return Object.fromEntries($$('.feedURL').map((el) => [el.dataset.source, el.value.trim()]));
-}
-function linkEditors(links) {
-  const listed = [...new Set(Engine.followedNames({ followed: $('#followed').value }))];
-  $('#accountCount').textContent = `已识别 ${listed.length} 个 · 每行一个全名`;
-  $('#sources').innerHTML =
-    listed
-      .map(
-        (name) =>
-          `<label>${esc(name)}<textarea class="feedURL" data-source="${esc(name)}" rows="2" placeholder="每行一条该账号的微信文章、RSS、Atom 或 JSON 地址">${esc(Object.hasOwn(links, name) ? links[name] : '')}</textarea></label>`,
-      )
-      .join('') || '<p>尚未填写关注清单，公众号采集已暂停。</p>';
-}
 function categoryEditor() {
   const el = $('#categories');
   const update = () => {
@@ -691,387 +689,40 @@ function categoryEditor() {
   };
   update();
 }
-let pendingLinks = [];
-function dateSummary(dates) {
-  return (dates?.outside ? ` · 超出范围 ${dates.outside} 条` : '') +
-    (dates?.undated ? ` · 日期不明 ${dates.undated} 条` : '');
+function filterControls(cfg) {
+  return `<label>岗位大类<span class="sub">多个条件用逗号分隔</span><input id="categories" value="${esc(Engine.filters(cfg).join('，'))}" placeholder="留空识别全部类型"></label><p id="catInfo"></p><div id="catPicks"></div>
+    <div class="pair">${fieldInput('cities', '实习城市', cfg.cities, '留空不限')}${fieldInput('companies', '公司名', cfg.companies, '留空不限')}</div>`;
 }
-function connectionInfo(cfg) {
-  const range = Engine.collectionWindow();
-  const count = new Set(Engine.followedNames(cfg)).size;
-  const feeds = Engine.subscriptions(cfg);
-  const single = Engine.articleURLs(cfg.articleLinks).urls;
-  const addresses = new Set([...feeds.map(entry => entry.url), ...single]);
-  const contacts = cfg.contacts || [];
-  const read = (status.reader?.details || []).filter(x => x.kind !== 'public' && contacts.includes(x.source));
-  const accounts = (status.reader?.details || []).filter(x => x.kind === 'public');
-  const chats = !contacts.length ? '未勾选聊天' : !cfg.autoWeixin ? '聊天补读已暂停' :
-    !status.reader ? `已勾选 ${contacts.length} 个聊天，等待检查` : `聊天可读 ${read.length} / ${contacts.length}`;
-  const articleState = count ? `关注清单 ${count} 个 · 已保存 ${addresses.size} 条来源地址（含批量文章 ${single.length} 条）` +
-    (cfg.accountWindows ? ` · 可读公众号窗口 ${accounts.length} 个` : '') : '公众号清单为空';
-  const last = status.last ? `上次整理 ${esc(status.last)} · 新增 ${status.added} 条` + dateSummary(status.dates) +
-    (status.excluded ? ` · 来源未匹配 ${status.excluded} 条` : '') +
-    (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '';
-  return [online ? `<b>本地服务运行中</b> · ${chats}` : '<b>离线浏览模式</b> · 启动本地服务后可定时整理',
-    articleState + (status.files ? ` · 本地文件 ${status.files} 个` : ''), online && last,
-    `仅采集最近一个月 · ${range.start} 至 ${range.end}（含当天）`,
-    '日期不明的内容会跳过，已归档岗位保留。'].filter(Boolean).join('<br>');
-}
-function readerInfo(cfg = db.cfg) {
-  const r = status.reader;
-  if (!online) return '需要打开本地服务';
-  if (!status.bridgeInstalled) return '请运行 Install-Bridge.cmd 安装组件';
-  if (!cfg.contacts.length && !cfg.accountWindows) return '组件已安装，等待勾选联系人';
-  if (!cfg.autoWeixin) return '已暂停自动读取';
-  if (!r) return '已保存，等待下一次检查';
-  const modes = {
-    ocrPages: '已识别多屏', ocrAnchor: '已识别到上次位置', visible: '仅当前画面',
-    cutoff: '已回查到一个月前', loaded: '仅已加载消息', history: '已回查到上次位置或列表开头',
-  };
-  const issues = {
-    missing: '未匹配窗口，点下方「选择微信窗口」核对名称', minimized: '请还原最小化的窗口',
-    duplicate: '有多个同名窗口，请只保留一个', disabled: '独立窗口识别已关闭',
-    unreadable: '窗口已匹配，未读到文字', failed: '窗口识别失败，请重试',
-  };
-  const info = [esc(r.last) + (r.state === 'offline' ? ' · 等待微信登录' : r.state === 'error' ?
-    ' · 读取失败，下次自动重试' : r.checked ? ' · 已完成检查' : ' · 本次没有新候选')];
-  const batch = r.lastBatch || (r.checked ? r : null);
-  if (batch) info.push(`最近一批 ${esc(batch.last)} · 检查 ${batch.checked} 条 · 新增 ${batch.added} 条` +
-    dateSummary(batch.dates) + (batch.skipped ? ` · 未匹配 ${batch.skipped} 条` : '') +
-    (batch.duplicates ? ` · 重复 ${batch.duplicates} 条` : '') + (batch.pending ? ` · 待补录 ${batch.pending} 条` : ''));
-  const names = [...cfg.contacts, ...(r.details || []).filter(d => d.kind === 'public').map(d => d.source)];
-  for (const name of new Set(names)) {
-    const item = r.details?.find(d => d.source === name);
-    const reason = issues[r.issues?.[name]] || (r.state === 'error' ? '检查失败' : '未读到窗口');
-    const detail = item ? `${modes[item.mode] || '可读'} · 候选 ${item.candidates ?? 0} 条` +
-      (item.cards ? ` · 画面有 ${item.cards} 张文件卡片，需导入原文件` : '') : reason;
-    info.push(`<b>${esc(name)}</b> · ${esc(detail)}`);
-  }
-  return info.join('<br>');
-}
-function refreshStatus(cfg = db.cfg) {
-  if (!dialog.open || !$('#connectionInfo')) return;
-  $('#connectionInfo').innerHTML = connectionInfo(cfg);
-  $('#readerInfo').innerHTML = readerInfo(cfg);
-  showArticleReport(cfg);
-}
-async function refreshConnection() {
-  const box = $('#connectionInfo');
-  try {
-    const data = await api('state');
-    if (!box?.isConnected) return;
-    online = true;
-    status = data.status;
-    refreshStatus(data.cfg || db.cfg);
-  } catch {
-    if (box?.isConnected) box.textContent = '暂时无法连接本地服务';
-  }
-}
-async function probeBridge() {
-  const label = $('#probeInfo');
-  label.textContent = '正在检查微信窗口…';
-  try {
-    const data = await api('probe', {});
-    label.textContent = !data.installed ? '请运行 Install-Bridge.cmd' :
-      (data.windows ? (data.lists ? '可访问微信列表' : '使用独立窗口识别') : '等待微信登录') +
-      ' · ' + (data.ocr ? '中文识别可用' : '未安装中文识别') + ' · Excel 可用';
-    await pull();
-  } catch {
-    label.textContent = '无法连接读取组件';
-  }
-}
-async function chooseWindows() {
-  const box = $('#windowChoices');
-  box.textContent = '正在获取微信窗口标题…';
-  try {
-    const { choices } = await api('windows', {});
-    if (!box.isConnected) return;
-    const existing = $$('.contact').map(el => el.value);
-    const accounts = Engine.followedNames({ followed: $('#followed').value });
-    const available = choices.filter(x => !accounts.includes(x.name));
-    if (!available.length) {
-      box.textContent = '没有找到独立聊天窗口。请在微信里双击目标聊天，再点「选择微信窗口」。';
-      return;
-    }
-    box.innerHTML = '<p>以下为当前窗口标题。勾选需要的聊天，取消旧名称的勾选，再点「保存并立即整理」。</p>';
-    for (const { name, duplicate, minimized } of available) {
-      const label = document.createElement('label');
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      check.checked = checked('contact').includes(name);
-      check.disabled = !!duplicate;
-      check.onchange = () => {
-        const current = $$('.contact').find(el => el.value === name);
-        if (current) current.checked = check.checked;
-        else if (check.checked) appendContact(name);
-      };
-      label.append(check, name + (duplicate ? ' · 同名窗口，请只保留一个' : minimized ? ' · 已最小化' :
-        existing.includes(name) ? ' · 已在名单中' : ''));
-      box.append(label);
-    }
-    $('#names').onchange = () => { box.replaceChildren(); };
-  } catch {
-    box.textContent = '暂时无法获取窗口，请检查本地服务。';
-  }
-}
-function showArticleReport(cfg) {
-  const box = $('#articleResult');
-  if (!box || box.dataset.busy) return;
-  const parsed = Engine.articleURLs($('#articleLinks').value);
-  const saved = cfg.articleLinks || '';
-  if (parsed.invalid.length || parsed.urls.length > 30) {
-    box.textContent = '请使用微信文章内「复制链接」得到的地址，每行一条，最多 30 条。公众号主页不能作为文章导入。';
-    return;
-  }
-  if (parsed.urls.join('\n') !== saved) {
-    box.textContent = `已识别 ${parsed.urls.length} 条文章链接，尚未保存。`;
-    return;
-  }
-  const r = status.articleReport;
-  if (!r || !saved) {
-    box.textContent = saved ? `已保存 ${parsed.urls.length} 条文章链接，等待整理。` : '';
-    return;
-  }
-  box.textContent = `${r.last} · 共 ${r.total} 篇 · 新增 ${r.added} 条岗位 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` +
-    dateSummary(r.dates) + (r.guides ? ` · 需另领表格 ${r.guides} 篇` : '') + ` · 清单外 ${r.excluded} 篇 · 读取失败 ${r.failed} 篇`;
-  for (const [i, reason] of r.details.entries()) {
-    const item = document.createElement('div');
-    const link = document.createElement('a');
-    link.href = parsed.urls[i];
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = `第 ${i+1} 条原文`;
-    item.append(link, ` · ${reason}`);
-    box.append(item);
-  }
-}
-async function importArticles() {
-  const label = $('#articleResult');
-  const button = $('[data-act="importArticles"]');
-  if (!$('#articleLinks').value.trim()) return notice('请粘贴微信文章链接');
-  if (!await saveCfg(false, false, true)) return;
-  const text = db.cfg.articleLinks;
-  button.disabled = true;
-  label.dataset.busy = '1';
-  label.textContent = '链接已保存，正在核对署名和发布日期…';
-  try {
-    const r = await api('articles', { text });
-    status.articleReport = r;
-    delete label.dataset.busy;
-    if (label.isConnected) showArticleReport(db.cfg);
-    await pull();
-  } catch {
-    delete label.dataset.busy;
-    label.textContent = '链接已保存，暂时无法整理，请重试。';
-  } finally { button.disabled = false; }
-}
-async function resolveLink(i) {
-  const link = pendingLinks[i]?.url;
-  if (!link) return;
-  await api('resolve', { link });
-  pendingLinks.splice(i, 1);
-  $('#pendingLinks').innerHTML = linkList();
-}
-function linkList() {
-  return pendingLinks.length
-    ? '<strong>待补录链接</strong>' +
-        pendingLinks
-          .map(
-            (p, i) =>
-              `<div><a href="${esc(p.url)}" rel="noopener noreferrer" target="_blank">${esc(p.source)} · ${esc(new URL(p.url).hostname)}</a><button data-resolve="${i}">已处理</button></div><small>${esc(p.reason)}</small>`,
-          )
-          .join('')
-    : '';
+function formConfig() {
+  return cleanConfig({categories: Engine.cleanNames($('#categories').value), cities: $('#cities').value.trim(), companies: $('#companies').value.trim()});
 }
 function settings() {
-  const cfg = db.cfg,
-    count = db.jobs.filter((j) => !jobNames(j).length).length;
-  const names = [...new Set([...cfg.names, ...(status.sources || [])])];
-  modal(
-    '采集与筛选',
-    `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div id="connectionInfo" class="status" aria-live="polite">${connectionInfo(cfg)}</div>
- <label>我关注的公众号<span class="sub" id="accountCount"></span><textarea id="followed" rows="3" placeholder="每行一个全名，名称中的空格会保留">${esc(cfg.followed)}</textarea></label>
- <p class="note">仅整理清单内账号。持续获取新文章需在下方「每日整理时间与数据源」填写订阅地址。也可导入文章链接或识别独立窗口。</p>
- <details ${cfg.articleLinks ? 'open' : ''}><summary>批量导入公众号文章</summary><textarea id="articleLinks" rows="3" placeholder="在微信文章里复制链接，每行一条，最多 30 条">${esc(cfg.articleLinks)}</textarea><p>保存后每天复查这些文章。单篇链接只对应这篇文章，不能自动发现后续推送。清空链接并保存可停止复查。</p>${button('importArticles','保存设置并筛选文章','plus','surface text',online ? '' : 'disabled')}<div id="articleResult" class="note" role="status"></div></details>
- ${fieldInput('keywords', '公众号搜索关键词', cfg.keywords, '多个词用逗号分隔，留空匹配全部')}
- <label>岗位大类<span class="sub">可直接输入，用逗号分隔</span><input id="categories" value="${esc(Engine.filters(cfg).join('，'))}" placeholder="例如 买方研究，一级市场，咨询"></label><p id="catInfo"></p><div id="catPicks"></div>
- <div class="pair">${fieldInput('cities', '实习城市', cfg.cities, '如 上海，北京')}${fieldInput('companies', '公司名', cfg.companies, '多个公司用逗号分隔')}</div>
- <label>微信联系人 / 群聊<span class="sub">只整理已勾选来源</span></label><div id="names">${checks(names, cfg.contacts, 'contact')}</div><div class="inline"><input id="newContact" placeholder="填写与导入记录一致的来源名">${button('addName', '添加', '', 'text surface')}</div>
- <section class="autoPanel"><label><input type="checkbox" id="autoWeixin" ${cfg.autoWeixin !== false ? 'checked' : ''}> 微信登录后自动尝试补读</label>
- <div id="readerInfo">${readerInfo()}</div>
- ${button('chooseWindows', '选择微信窗口', 'plus', 'text surface', online && status.bridgeInstalled ? '' : 'disabled')}
- <div id="windowChoices"></div>
- <label><input type="checkbox" id="accountWindows" ${cfg.accountWindows ? 'checked' : ''}> 尝试识别与关注清单同名的公众号独立窗口</label>
- <p>只识别窗口中可见的文字。同名窗口可能混淆，只有标题的文章卡片请使用上方的链接导入。</p>
- <label><input type="checkbox" id="windowOCR" ${cfg.windowOCR !== false ? 'checked' : ''}> 识别独立窗口画面</label>
- <label><input type="checkbox" id="scrollWindow" ${cfg.scrollWindow !== false ? 'checked' : ''}> 独立窗口处于后台时尝试向上翻页</label>
- <label><input type="checkbox" id="switchChats" ${cfg.switchChats ? 'checked' : ''}> 允许在微信后台切换聊天，可能标为已读</label>
- <p>服务每分钟检查一次。微信未提供会话列表时，可双击目标聊天打开独立窗口，保持窗口未最小化。画面识别可能遗漏消息，翻页会影响窗口位置。</p>
- ${button('probeBridge', '检测连接', 'refresh', 'text surface', online ? '' : 'disabled')}<div id="probeInfo" role="status"></div></section>
- <div id="pendingLinks">${linkList()}</div>
- <div class="contactActions">${button('pasteChats', '粘贴消息或导入文件', 'paste', 'text surface', online ? '' : 'disabled')}<small>先添加并勾选联系人或群聊</small></div><p class="note">也可把消息存为 inbox 下的「联系人.群名.txt」，同一文件内的岗位用单独一行 --- 分隔。每日仅整理已勾选的来源。</p>
- <details ${Engine.subscriptions(cfg).length ? 'open' : ''}><summary>每日整理时间与数据源</summary>${fieldInput('time', '每日运行时间', cfg.time, '', 'time')}<div id="sources"></div><p>仅整理能匹配关注清单的来源。文章链接仅采集该篇，订阅地址可发现更新。联系人和群聊支持 TXT 和 JSON 文件。服务运行时每日读取文件和订阅。</p></details>
- <div class="actions">${button('sync', '保存并立即整理', 'refresh', 'surface text', online ? '' : 'disabled')}${button('saveCfg', '保存设置', '', 'primary text')}</div>`,
-  );
-  $('#pendingLinks').onclick = (e) => {
-    const ix = e.target.dataset.resolve;
-    if (ix !== undefined) resolveLink(+ix);
-  };
+  const count = db.jobs.filter((j) => !jobNames(j).length).length;
+  modal('导入与筛选', `<div class="toolbar">${button('excel', '导入 Excel', 'sheet', 'surface text')}${button('manual','粘贴岗位','plus','surface text')}${button('pending',`待分类 ${count}`,'library','surface text')}</div>
+    ${filterControls(db.cfg)}<p class="note">保存后用于表格预览和月度魔方分类。已有岗位会保留。</p>
+    <div class="toolbar">${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}</div>
+    ${actions('保存设置','saveCfg','close')}`);
   categoryEditor();
-  $('#articleLinks').oninput = () => showArticleReport(db.cfg);
-  showArticleReport(cfg);
-  if (online) refreshConnection();
-  const links = { ...cfg.links };
-  linkEditors(links);
-  $('#followed').oninput = () => {
-    Object.assign(links, getLinks());
-    linkEditors(links);
-  };
 }
-function addName() {
-  const el = $('#newContact'),
-    name = el.value.trim();
-  if (!name) return;
-  appendContact(name);
-  el.value = '';
-}
-function appendContact(name) {
-  const prev = $$('.contact').map((e) => e.value);
-  $('#names').innerHTML = checks([...new Set([...prev, name])], [...checked('contact'), name], 'contact');
-}
-async function saveCfg(sync, chat = false, stay = false) {
-  addName();
-  const cfg = {
-    contacts: checked('contact'),
-    autoWeixin: $('#autoWeixin').checked,
-    scrollWindow: $('#scrollWindow').checked,
-    switchChats: $('#switchChats').checked,
-    windowOCR: $('#windowOCR').checked,
-    accountWindows: $('#accountWindows').checked,
-    names: $$('.contact').map((x) => x.value),
-    types: [],
-    categories: Engine.cleanNames($('#categories').value),
-  };
-  for (const k of ['keywords', 'cities', 'companies', 'time', 'followed']) cfg[k] = $('#' + k).value.trim();
-  cfg.time ||= '08:00';
-  const articles = Engine.articleURLs($('#articleLinks').value);
-  if (articles.invalid.length || articles.urls.length > 30)
-    return notice('请检查文章链接，每行一条，最多 30 条。公众号主页不能作为文章导入。');
-  if (articles.urls.length && !Engine.followedNames(cfg).length) {
-    if (stay || articles.urls.join('\n') !== db.cfg.articleLinks) return notice('请先填写关注的公众号全名');
-  }
-  cfg.articleLinks = articles.urls.join('\n');
-  cfg.links = getLinks();
-  cfg.feeds = '';
-  if (Engine.subscriptions(cfg).some((x) => !/^https?:\/\//i.test(x.url)))
-    return notice('请填写有效的 HTTP 或 HTTPS 订阅地址');
-  if (chat && !cfg.contacts.length) return notice('请先添加并勾选联系人或群聊');
-  if (stay && !online) return notice('本地服务未连接');
-  change(() => (db.cfg = cfg));
-  if (online && !(await pushConfig())) return;
-  if (stay) {
-    $('#articleLinks').value = cfg.articleLinks;
-    delete status.articleReport;
-    refreshStatus(cfg);
-    return true;
-  }
+async function saveCfg() {
+  const cfg = formConfig();
   dialog.close();
-  if (chat) {
-    chatForm();
-    return;
-  }
-  if (sync) {
-    notify('正在整理…');
-    await pull(true);
-  } else {
-    notify(articles.urls.length ? `已保存 ${articles.urls.length} 条文章链接，等待整理` : '已保存设置');
-    if (online && cfg.autoWeixin && (cfg.contacts.length || cfg.accountWindows)) {
-      try {
-        await api('scan', {});
-        await pull();
-      } catch {
-        notify('微信读取未完成，稍后自动重试');
-      }
-    }
-  }
-}
-function chatForm() {
-  const range = Engine.collectionWindow();
-  modal(
-    '粘贴消息或导入文件',
-    `<label>消息来自<select id="chatSource">${db.cfg.contacts.map((n) => `<option>${esc(n)}</option>`).join('')}</select></label>
- <label>消息日期<span class="sub">仅为缺少日期的消息、表格行和海报补充</span><input type="date" id="messageDate" min="${range.start}" max="${range.end}"></label>
- <label>Excel / CSV / 招聘海报<input type="file" id="attachment" accept=".xlsx,.xls,.csv,.jpg,.jpeg,.png,.webp,.bmp" multiple></label>
- <label>招聘消息或链接<textarea id="chatText" rows="8" placeholder="粘贴一份招聘消息&#10;---&#10;再粘贴下一份招聘消息"></textarea></label>
- <p>一行 --- 分隔多个岗位，可逐条写明发布日期。只收最近一个月，日期不明会跳过。公众号文章按原文日期筛选。在线表格可导出后上传，每个文件最多 8 MB。</p>${actions('筛选并入库', 'saveChats', 'settings')}`,
-  );
-  $('#chatText').focus();
-}
-async function saveChats() {
-  const source = $('#chatSource').value,
-    text = $('#chatText').value.trim();
-  const files = [...$('#attachment').files];
-  const messageDate = $('#messageDate').value;
-  if (!$('#messageDate').reportValidity()) return;
-  if (!text && !files.length) return notice('请粘贴消息或选择文件');
-  if (files.some((f) => f.size > 8388608)) return notice('单个文件不能超过 8 MB');
-  if (new TextEncoder().encode(text).length > 115000) return notice('本次内容过长，请分批导入');
-  const btn = $('[data-act="saveChats"]');
-  btn.disabled = true;
-  try {
-    const r = text
-      ? await api('contact', { source, text, messageDate })
-      : { added: 0, duplicates: 0, skipped: 0, pending: 0, dates: { outside: 0, undated: 0 } };
-    let failures = [];
-    for (const file of files) {
-      try {
-        btn.textContent = '正在读取…';
-        const data = await new Promise((ok, fail) => {
-          const reader = new FileReader();
-          reader.onload = () => ok(reader.result.split(',')[1]);
-          reader.onerror = fail;
-          reader.readAsDataURL(file);
-        });
-        const result = await api('attachment', {
-          source,
-          messageDate,
-          ext: file.name.split('.').pop().toLowerCase(),
-          data,
-        });
-        for (const k of ['outside', 'undated']) r.dates[k] += result.dates[k];
-        for (const k of ['added', 'duplicates', 'skipped', 'pending']) r[k] += result[k] || 0;
-      } catch {
-        failures.push(file.name);
-      }
-    }
-    if (failures.length) {
-      btn.disabled = false;
-      btn.textContent = '重试';
-      await pull();
-      return notice(
-        '已新增 ' + r.added + ' 条，以下文件未读到内容，请检查表头或清晰度：' + failures.join('、'),
-      );
-    }
-    dialog.close();
-    await pull();
-    notify(
-      `新增 ${r.added} 条 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条` + dateSummary(r.dates) +
-        (r.pending ? ` · ${r.pending} 个链接待补录` : ''),
-    );
-  } catch {
-    btn.disabled = false;
-    notice('未能保存，请检查本地服务和联系人勾选状态');
-  }
+  change(() => {
+    db.cfg = cfg;
+    arrange(monthly(Engine.month()), monthLayout(Engine.month(), cfg));
+    layer = 0;
+  });
+  if (await pushConfig()) notify('已保存筛选设置');
 }
 function manual() {
   modal(
     '录入岗位',
-    `<label>招聘原文<textarea rows="8" id="raw" placeholder="粘贴公众号或聊天中的一份岗位信息。支持公司、岗位、方向、城市、薪资等分行填写。"></textarea></label><p>下一步可以核对和修改自动提取的内容。手动录入不受自动筛选限制。</p>${actions('提取信息', 'extract', 'settings')}`,
+    `<label>招聘原文<textarea rows="8" id="raw" placeholder="粘贴一份岗位信息。支持公司、岗位、方向、城市、薪资等分行填写。"></textarea></label><p>下一步可以核对和修改自动提取的内容。手动录入不受自动筛选限制。</p>${actions('提取信息', 'extract', 'settings')}`,
   );
   $('#raw').focus();
 }
 function review(j) {
-  const available = Engine.layout(db.cfg).filter((name, i) => i !== 5 && name);
+  const available = monthLayout(j.month, db.cfg).filter((name, i) => i !== 5 && name);
   const matched = Engine.labelsFor(j, available).map((t) => available.indexOf(t));
   modal(
     '核对岗位',
@@ -1118,7 +769,7 @@ function review(j) {
       db.jobs = db.jobs.filter((x) => x.id !== record.id);
       db.jobs.unshift(record);
       const c = monthly(record.month);
-      arrange(c, Engine.layout(db.cfg));
+      arrange(c, monthLayout(record.month, db.cfg));
       face = addTo(c, record)[0];
       c.page = face < 5 ? 0 : Math.floor((face - 1) / 5);
       db.active = record.month;
@@ -1179,82 +830,21 @@ async function pushConfig() {
     return false;
   }
 }
-async function pull(run = false) {
+async function pull() {
   if (!location.protocol.startsWith('http')) return;
   try {
-    const data = await api(run ? 'collect' : 'state', run ? {} : undefined);
+    const data = await api('state');
     online = true;
-    status = data.status;
-    pendingLinks = data.pendingLinks || [];
-    if (data.cfg && !dialog.open) db.cfg = data.cfg;
-    refreshStatus(data.cfg || db.cfg);
-    const seen = new Set(db.jobs.map((j) => j.id));
-    const fresh = data.jobs.filter((j) => !seen.has(j.id));
-    const groupNames = status.layout || Engine.layout(db.cfg);
-    const target = status.month || Engine.month();
-    let rearranged = false;
-    if (status.layout && (db.lastLayout !== JSON.stringify([target, groupNames]) || run)) {
-      rearranged = arrange(monthly(target), groupNames);
-      db.lastLayout = JSON.stringify([target, groupNames]);
-    }
-    for (const j of fresh) {
-      const c = monthly(j.month);
-      if (!c.layout && !c.faces.flat().length) arrange(c, groupNames);
-      if (!Engine.destinations(j, namesFor(c)).length && jobNames(j).length) {
-        const missing = jobNames(j).filter((t) => !namesFor(c).includes(t));
-        if (missing.length) arrange(c, Engine.layout({ categories: [...namesFor(c), ...missing] }));
-      }
+    excelReady = data.excel;
+    if (data.cfg) db.cfg = cleanConfig(data.cfg);
+    const seen = new Set(db.jobs.map(j => j.id));
+    for (const j of data.jobs.filter(j => !seen.has(j.id))) {
       db.jobs.push(j);
-      addTo(c, j);
+      addTo(monthly(j.month), j);
     }
-    if (fresh.length) {
-      undo = [];
-      redo = [];
-    }
-    const opening = fresh.find((j) => jobNames(j).length);
-    if (current().id === 'demo' && (opening || (run && Engine.filters(db.cfg).length))) {
-      db.active = opening?.month || target;
-      layer = 0;
-      rearranged = true;
-    }
-    if (rearranged) {
-      clip = null;
-      layer = 0;
-      basis = new DOMMatrix();
-    }
-    if (
-      !dialog.open &&
-      (fresh.length || rearranged) &&
-      (!layer || (layer === 1 && document.activeElement !== $('#search')))
-    )
-      render();
-    monthly(Engine.month());
     save();
-    if (run || fresh.length)
-      notify(
-        `新增 ${fresh.length} 条岗位` + (run && status.articleReport ? ` · 已检查 ${status.articleReport.total} 篇文章，详情见批量导入` : '') +
-          (run &&
-          status.reader &&
-          db.cfg.autoWeixin &&
-          ['limited', 'offline', 'error', 'partial'].includes(status.reader.state)
-            ? '，微信仍有未读取的聊天，请查看设置'
-            : status.errors.length
-              ? '，有来源读取失败，请查看设置'
-              : !Engine.followedNames(db.cfg).length
-                ? db.cfg.contacts?.length
-                  ? ''
-                  : '，公众号清单为空，已暂停公众号采集'
-                : status.excluded
-                  ? '，已跳过清单外或未知来源 ' + status.excluded + ' 条'
-                  : status.files || db.cfg.articleLinks || Engine.subscriptions(db.cfg).length || db.cfg.contacts.length || db.cfg.accountWindows
-                    ? ''
-                    : '，请添加订阅地址或导入文章链接'),
-      );
-  } catch {
-    online = false;
-    refreshStatus();
-    if (run) notify('整理失败，请检查本地服务');
-  }
+    if (!dialog.open) render();
+  } catch { online = false; }
 }
 const commands = {
   prevGroup: () => changePage(-1),
@@ -1270,15 +860,9 @@ const commands = {
   pending,
   backup,
   restore,
-  addName,
-  saveChats,
-  pasteChats: () => saveCfg(false, true),
-  probeBridge,
-  chooseWindows,
-  importArticles,
+  excel: () => openExcel(),
   close: () => dialog.close(),
-  saveCfg: () => saveCfg(false),
-  sync: () => saveCfg(true),
+  saveCfg,
   extract: () => {
     const text = $('#raw').value.trim();
     if (text) review(Engine.parse({ text }));
@@ -1390,13 +974,7 @@ stage.addEventListener('mouseover', (e) => {
 });
 save();
 render();
-pull();
-setInterval(() => {
-  if ((!dialog.open || $('#connectionInfo')) && !document.hidden) pull();
-}, 60000);
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) pull();
-});
+const startup = pull();
 
 function restore() {
   const picker = document.createElement('input');
@@ -1431,7 +1009,7 @@ function restore() {
         throw Error();
       modal(
         '恢复魔方备份',
-        `<p>将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个魔方和 ${backup.jobs.length} 条正式岗位。当前采集设置会保留，本地服务已有的岗位会在下次同步时合并。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
+        `<p>将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个魔方和 ${backup.jobs.length} 条正式岗位。当前筛选设置会保留。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
       );
       $('[data-act=confirmRestore]').onclick = () => {
         dialog.close();

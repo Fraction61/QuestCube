@@ -1,4 +1,4 @@
-// Shared by the browser and local collector. Incomplete posts keep explicit unknowns.
+// Shared by the browser and local server. Incomplete posts keep explicit unknowns.
 (function (root) {
   const categories = ['行业研究', '量化研究', '策略研究', '投资银行', '资产管理', '跨类岗位'];
   const rules = [
@@ -39,7 +39,7 @@
   }
   function publicationDate(row) {
     const label = row.text?.match(/(?:^|[\n；;【\s])(?:岗位发布日期|发布日期|发布时间|发布于|信息日期|消息时间|发送时间)[】 \t：:]*([^\n；;，,]+)/)?.[1];
-    return dateOnly(row.date || label || row.messageDate);
+    return dateOnly(row.date || label || row.fallbackDate);
   }
   function dateIssue(row, range) {
     const date = publicationDate(row);
@@ -116,59 +116,7 @@
     if (tags.length > 1) tags.push(categories[5]);
     return tags.map((t) => names.indexOf(t));
   }
-  function contactRows(source, raw) {
-    return raw
-      .replace(/^\uFEFF/, '')
-      .split(/^\s*---+\s*$/m)
-      .map((t) => t.trim())
-      .filter(Boolean)
-      .map((text) => ({ kind: 'contact', source, text }));
-  }
-  function followedNames(cfg) {
-    return String(cfg.followed || '')
-      .split(/\r?\n/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-  }
-  function articleURLs(text) {
-    const urls = new Set();
-    const invalid = [];
-    for (const line of String(text || '').split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const links = line.match(/https?:\/\/[^\s<>"'，。；【】（）「」]+/gi) || [];
-      if (!links.length) invalid.push(line);
-      for (const raw of links) {
-        try {
-          const url = new URL(raw.replace(/[),;.!]+$/, ''));
-          if (url.hostname !== 'mp.weixin.qq.com' || url.username || url.password || url.port ||
-              url.href.length > 4096 || !(/^\/s\/.+/.test(url.pathname) ||
-              (url.pathname === '/s' && url.search))) throw Error();
-          url.protocol = 'https:';
-          url.hash = '';
-          urls.add(url.href);
-        } catch { invalid.push(raw); }
-      }
-    }
-    return { urls: [...urls], invalid };
-  }
-  function subscriptions(cfg) {
-    const followed = new Set(followedNames(cfg));
-    return Object.entries(cfg.links || {})
-      .filter(([name, text]) => followed.has(name) && typeof text === 'string')
-      .flatMap(([name, text]) =>
-        text
-          .split(/\r?\n/)
-          .map((url) => ({ name, url: url.trim() }))
-          .filter((x) => x.url),
-      );
-  }
-  function permitted(row, cfg) {
-    if (row.kind === 'contact') return !!row.source && (cfg.contacts || []).includes(row.source);
-    if (row.kind === 'public') return !!row.source && followedNames(cfg).includes(row.source.trim());
-    return row.kind === 'manual' || !row.kind;
-  }
   function parse(row, cfg = {}) {
-    if (!permitted(row, cfg)) return null;
     const text = [row.title, row.text].filter(Boolean).join('\n').trim();
     const lines = text
       .split(/[\n；;。]+/)
@@ -199,6 +147,11 @@
     if (!types.length) types = classify(text);
     const selected = filters(cfg);
     const labels = selected.length ? labelsFor({ ...row, title, text }, selected) : cleanNames(types);
+    if (!selected.length && row.kind === 'excel') {
+      const typed = cleanNames(row.types || []);
+      const inferred = labelsFor(row, suggestions);
+      for (const name of [...typed, ...inferred]) if (!labels.includes(name)) labels.push(name);
+    }
     if (selected.length && !labels.length) return null;
     const field =
       row.field ||
@@ -251,17 +204,38 @@
       month: date ? date.slice(0, 7) : month(),
       source: row.source || '手动录入',
       kind: row.kind || 'manual',
+      ...(/^https?:\/\//i.test(row.url) ? { url: row.url } : {}),
     };
-    const all = [text, row.company, row.city, row.role, row.field, row.duties, row.skills]
-      .filter(Boolean)
-      .join(' ');
-
-    if (job.kind === 'public' && !hit(all, split(cfg.keywords))) return null;
     if (!hit(city, split(cfg.cities)) || !hit(company, split(cfg.companies))) return null;
 
     return job;
   }
+  function excelKey(job) {
+    return [job.company, job.title, job.city, job.field, job.date, job.pay, job.duties, job.skills, job.attendance]
+      .map(value => String(value || '').normalize('NFKC').toLowerCase().replace(/\s+/g, '')).join('|');
+  }
+  function preview(rows, cfg, existing, fallbackDate, range = collectionWindow()) {
+    const known = new Set(existing.map(excelKey));
+    const categories = filters(cfg);
+    return rows.map(raw => {
+      const row = { ...raw, kind: 'excel', fallbackDate };
+      const job = parse(row);
+      const date = dateIssue(row, range);
+      let reason = '';
+      if (date) reason = date === 'outside' ? '超出最近一个月' : '日期不明';
+      else if (!hit(job.city, split(cfg.cities))) reason = '城市不符';
+      else if (!hit(job.company, split(cfg.companies))) reason = '公司不符';
+      const filtered = !reason && categories.length ? parse(row, cfg) : job;
+      if (!filtered) reason = '大类不符';
+      const match = filtered || job;
+      const key = excelKey(match);
+      if (!reason && known.has(key)) reason = '重复岗位';
+      if (!reason) known.add(key);
+      return { job: match, reason, line: row.line };
+    });
+  }
   const api = {
+    preview,
     categories,
     suggestions,
     layout,
@@ -269,7 +243,6 @@
     cleanNames,
     labelsFor,
     destinations,
-    contactRows,
     month,
     day,
     collectionWindow,
@@ -281,10 +254,6 @@
     split,
     parse,
     classify,
-    permitted,
-    followedNames,
-    subscriptions,
-    articleURLs,
   };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Engine = api;

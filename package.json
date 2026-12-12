@@ -1,9 +1,9 @@
 {
   "name": "intern-cube",
-  "version": "1.4.2",
+  "version": "2.0.0",
   "private": true,
   "description": "Local internship browser with a three-dimensional cube interface",
   "license": "MIT",
   "engines": {"node": ">=20"},
-  "scripts": {"start":"node server.cjs", "test":"node --test tests/core.test.cjs tests/bridge.test.cjs"}
+  "scripts": {"start":"node server.cjs", "test":"node --test tests/core.test.cjs"}
 }
