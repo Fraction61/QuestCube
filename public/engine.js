@@ -21,6 +21,78 @@
   function classify(s) {
     return rules.flatMap((r, i) => (r.test(s) ? [i] : []));
   }
+  const extraRules = new Map([
+    ['买方研究', /买方研究|买方投研|买方行研|买方分析/],
+    ['一级市场', /一级市场|风险投资|创业投资|股权投资|私募股权|\b(?:VC|PE)\b/i],
+    ['咨询', /管理咨询|战略咨询|咨询顾问|咨询实习|咨询分析|商业咨询|咨询岗/],
+    ['商业分析', /商业分析|商分|business analys/i],
+    ['数据分析', /数据分析|数据科学|data analys/i],
+    ['产品经理', /产品经理|产品实习|产品助理|产品策划/],
+    ['风险管理', /风险管理|风险控制|风控|信用风险/],
+    ['固定收益', /固定收益|固收|债券研究/],
+    ['市场营销', /市场营销|品牌营销|市场推广|营销实习/],
+    ['财务审计', /财务|审计|会计/],
+  ]);
+  const suggestions = [...categories.slice(0, 5), ...extraRules.keys()];
+  const aliases = new Map([
+    ['行研', 0],
+    ['量化', 1],
+    ['策略', 2],
+    ['投行', 3],
+    ['资管', 4],
+  ]);
+  function cleanNames(input) {
+    const values = Array.isArray(input) ? input : split(input);
+    return [
+      ...new Set(
+        values
+          .map((x) => (typeof x === 'number' ? categories[x] : String(x).trim()))
+          .map((x) => (aliases.has(x) ? categories[aliases.get(x)] : x))
+          .filter((x) => x && x !== categories[5]),
+      ),
+    ];
+  }
+  function filters(cfg) {
+    return cleanNames(cfg.categories ?? cfg.types ?? []);
+  }
+  function layout(cfg) {
+    const arr = filters(cfg);
+    if (!arr.length) return [...categories];
+    const out = arr.slice();
+    while (out.length < 5) out.push('');
+    out.splice(5, 0, categories[5]);
+    return out;
+  }
+  function matchesType(name, s) {
+    const i = categories.indexOf(name);
+    if (i >= 0 && i < 5) return rules[i].test(s) || s.includes(name);
+    return hit(s, [name]) || !!extraRules.get(name)?.test(s);
+  }
+  function labelsFor(row, names) {
+    const known = cleanNames(row.labels || row.types || []);
+    const title = [row.title, row.role, row.field].filter(Boolean).join(' ');
+    const found = names.filter((n) => n && (known.includes(n) || matchesType(n, title)));
+    return found.length ? found : names.filter((n) => n && matchesType(n, row.text || ''));
+  }
+  function destinations(j, names) {
+    const chosen = names.filter((n, i) => i !== 5 && n);
+    const recognized = cleanNames([...(j.labels || []), ...(j.types || [])]);
+    const tags = chosen.filter((n) => recognized.includes(n));
+    if (!j.manualClasses && !j.demo) {
+      for (const t of labelsFor(j, chosen))
+        if (!tags.includes(t) && (!categories.includes(t) || !j.types?.length)) tags.push(t);
+    }
+    if (tags.length > 1) tags.push(categories[5]);
+    return tags.map((t) => names.indexOf(t));
+  }
+  function contactRows(source, raw) {
+    return raw
+      .replace(/^\uFEFF/, '')
+      .split(/^\s*---+\s*$/m)
+      .map((t) => t.trim())
+      .filter(Boolean)
+      .map((text) => ({ kind: 'contact', source, text }));
+  }
   function followedNames(cfg) {
     return String(cfg.followed || '')
       .split(/\r?\n/)
@@ -73,6 +145,9 @@
       : [];
     let types = [...new Set(explicit.length ? explicit : classify(title))];
     if (!types.length) types = classify(text);
+    const selected = filters(cfg);
+    const labels = selected.length ? labelsFor({ ...row, title, text }, selected) : cleanNames(types);
+    if (selected.length && !labels.length) return null;
     const field =
       row.field ||
       read('方向|细分领域') ||
@@ -117,21 +192,31 @@
       skills,
       duties,
       types,
+      labels,
       title,
       text,
       month: /^\d{4}-(0[1-9]|1[0-2])$/.test(date) ? date : month(),
       source: row.source || '手动录入',
       kind: row.kind || 'manual',
     };
-    const all = JSON.stringify({ ...job, source: '', kind: '' });
+    const all = [text, row.company, row.city, row.role, row.field, row.duties, row.skills]
+      .filter(Boolean)
+      .join(' ');
 
     if (job.kind === 'public' && !hit(all, split(cfg.keywords))) return null;
     if (!hit(city, split(cfg.cities)) || !hit(company, split(cfg.companies))) return null;
-    if (cfg.types?.length && !types.some((t) => cfg.types.includes(t))) return null;
+
     return job;
   }
   const api = {
     categories,
+    suggestions,
+    layout,
+    filters,
+    cleanNames,
+    labelsFor,
+    destinations,
+    contactRows,
     month,
     size,
     snap,

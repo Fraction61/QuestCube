@@ -97,3 +97,35 @@ test('removing a followed account disables network requests to its addresses', (
   );
   assert.deepEqual(subscriptions({ ...cfg, followed: '' }), []);
 });
+test('active categories reorder faces and retain the shared cross-category face across groups', () => {
+  const { layout, destinations, filters } = require('../public/engine.js');
+  const cfg = { categories: ['量化', '行研', '咨询', '一级市场', '买方研究', '游戏策划', '行研'] };
+  assert.deepEqual(filters(cfg), ['量化研究', '行业研究', '咨询', '一级市场', '买方研究', '游戏策划']);
+  const j = parse({ text: '云海证券 游戏策划与量化实习' }, cfg);
+  assert.deepEqual(destinations(j, layout(cfg)), [0, 6, 5]);
+  assert.equal(parse({ text: '某公司 产品实习生' }, cfg), null);
+  assert.deepEqual(destinations(j, layout({ categories: ['游戏策划'] })), [0]);
+  assert.deepEqual(destinations(j, layout({})), [1]);
+  assert.deepEqual(
+    destinations(
+      parse({ text: '产品实习生', types: ['产品经理'] }, { categories: ['产品经理'] }),
+      layout({ categories: ['咨询', '产品经理'] }),
+    ),
+    [1],
+  );
+});
+test('plain text contacts stay separate from public accounts, honour selection and deduplicate', () => {
+  const rows = decode(
+    '甲方科技 商分实习\r\n上海\r\n---\r\n乙方科技 数据科学实习\r\n北京',
+    '联系人.招聘群.txt',
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].source, '招聘群');
+  assert.equal(processRows(rows, { followed: '招聘群' }, new Set()).length, 0);
+  const known = new Set();
+  const cfg = { contacts: ['招聘群'], categories: ['数据分析', '商业分析'], cities: '上海' };
+  const hits = processRows(rows, cfg, known);
+  assert.equal(hits.length, 1);
+  assert.deepEqual(hits[0].labels, ['商业分析']);
+  assert.equal(processRows(rows, cfg, known).length, 0);
+});

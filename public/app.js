@@ -61,10 +61,60 @@ let db = JSON.parse(localStorage.getItem(dataKey) || 'null') || {
   active: 'demo',
 };
 const mkCube = (id, name) => ({ id, name, faces: cats.map(() => []), colors: [0, 1, 2, 3, 4, 5] });
-function addTo(c, j) {
-  for (const f of [...j.types, ...(j.types.length > 1 ? [5] : [])])
-    if (!c.faces[f].includes(j.id)) c.faces[f].push(j.id);
+const namesFor = (c) => c.layout || cats;
+const faceName = (i) => namesFor(current())[i] || '空白面';
+const jobNames = (j) => j.labels || Engine.cleanNames(j.types);
+const pages = (c) => Math.ceil((c.faces.length - 1) / 5);
+function visibleFaces(c) {
+  const start = c.page ? c.page * 5 + 1 : 0;
+  return [...Array.from({ length: 5 }, (_, k) => start + k).map((i) => (i < c.faces.length ? i : -1)), 5];
 }
+function addTo(c, j) {
+  const dest = Engine.destinations(j, namesFor(c));
+  for (const f of dest) if (!c.faces[f].includes(j.id)) c.faces[f].push(j.id);
+  return dest;
+}
+// Keep manual moves and removals with the category, even when its position changes.
+function arrange(c, names) {
+  if (c.custom || c.id === 'demo' || !names || JSON.stringify(namesFor(c)) === JSON.stringify(names))
+    return false;
+  const old = namesFor(c),
+    stash = new Map(c.stash || []);
+  const key = (arr, i) => (i === 5 ? JSON.stringify(arr.filter(Boolean).sort()) : arr[i] || '空白面' + i);
+  const existing = db.jobs.filter((j) => j.month === c.id);
+  const placements = existing.map((j) => ({
+    id: j.id,
+    old: Engine.destinations(j, old),
+    next: Engine.destinations(j, names),
+  }));
+  old.forEach((name, i) =>
+    stash.set(key(old, i), {
+      ids: c.faces[i],
+      color: c.colors[i],
+      removed: placements.filter((p) => p.old.includes(i) && !c.faces[i].includes(p.id)).map((p) => p.id),
+    }),
+  );
+  const stored = names.map((_, i) => stash.get(key(names, i)));
+  const byFace = names.map(() => []);
+  for (const p of placements) for (const i of p.next) byFace[i].push(p.id);
+  c.faces = names.map((_, i) => [
+    ...new Set([...(stored[i]?.ids || []), ...byFace[i].filter((id) => !stored[i]?.removed?.includes(id))]),
+  ]);
+  c.colors = names.map((_, i) => stored[i]?.color ?? i % palette.length);
+  c.layout = names.slice();
+  c.page = 0;
+  names.forEach((_, i) => stash.delete(key(names, i)));
+  c.stash = [...stash];
+  return true;
+}
+function changePage(delta) {
+  const c = current();
+  c.page = ((c.page || 0) + delta + pages(c)) % pages(c);
+  save();
+  basis = new DOMMatrix();
+  home();
+}
+
 const monthLabel = (m) => m.replace(/(\d+)-(\d+)/, (_, y, mo) => `${y} 年 ${Number(mo)} 月`);
 function monthly(m) {
   let c = db.cubes.find((x) => x.id === m);
@@ -130,7 +180,7 @@ function travel(from, to) {
   clip = null;
   save();
   pushConfig();
-  if (last === db.active && layer === 1) render();
+  if (last === db.active && layer === 1 && current().faces[face]) render();
   else home();
   notify(from === undo ? '已撤销' : '已重做');
 }
@@ -193,7 +243,18 @@ function frame() {
     `<div class="line tools">${button('settings', '采集与筛选设置', 'gear', 'round')}${button('undo', '撤销', 'undo', 'plain', undo.length ? '' : 'disabled')}${button('redo', '重做', 'redo', 'plain', redo.length ? '' : 'disabled')}</div><div class="hints">${hints.map(([k, s]) => `<span>${icon(k, 16)}${s}</span>`).join('<i></i>')}</div>${button('expand', '切换全屏', 'expand', 'round')}`;
 }
 function legend() {
-  return `<aside><div class="legendTitle">岗位分类</div>${cats.map((name, i) => `<button data-face="${i}" class="leg ${layer && face === i ? 'active' : ''}"><b style="--sw:${color(i)}"></b><span>${name}</span><small>${current().faces[i].length}</small></button>`).join('')}</aside>`;
+  const c = current();
+  const controls =
+    pages(c) > 1
+      ? `<div class="groups">${button('prevGroup', '上一组', 'left')}<span>${(c.page || 0) + 1} / ${pages(c)}</span>${button('nextGroup', '下一组', 'right')}</div>`
+      : '';
+  return `<aside><div class="legendTitle">岗位分类</div>${visibleFaces(c)
+    .filter((i) => i !== -1 && (namesFor(c)[i] || c.faces[i].length))
+    .map(
+      (i) =>
+        `<button title="${esc(faceName(i))}" data-face="${i}" class="leg ${layer && face === i ? 'active' : ''}"><b style="--sw:${color(i)}"></b><span>${esc(faceName(i))}</span><small>${c.faces[i].length}</small></button>`,
+    )
+    .join('')}${controls}</aside>`;
 }
 function render() {
   menu.hidden = true;
@@ -220,13 +281,16 @@ let basis = new DOMMatrix(),
 const turnMatrix = (x, y) => new DOMMatrix().rotateSelf(x, y, 0).multiply(basis);
 function overview() {
   const c = current(),
-    nMax = Math.max(...c.faces.map((a) => Engine.size(a.length)));
+    nMax = Math.max(...visibleFaces(c).map((i) => Engine.size(c.faces[i]?.length || 0)));
   stage.insertAdjacentHTML(
     'beforeend',
-    `<div class="orbit" style="--factor:${nMax < 4 ? 0.46 : nMax === 4 ? 0.49 : 0.51}"><div class="shadow"></div><div class="view"><div class="solid" style="transform:${basis}">${c.faces
-      .map((a, f) => {
-        const n = Engine.size(a.length);
-        return `<button class="side side${f}" data-face="${f}" aria-label="${cats[f]}，${a.length} 个岗位" style="transform:${rotations[f]} translateZ(calc(var(--side) / 2));--n:${n}">${Array.from({ length: n * n }, (_, i) => `<span style="--tile:${a[i] ? color(f, 'tile', job(a[i])) : '#ced4df'}"></span>`).join('')}</button>`;
+    `<div class="orbit" style="--factor:${nMax < 4 ? 0.46 : nMax === 4 ? 0.49 : 0.51}"><div class="shadow"></div><div class="view"><div class="solid" style="transform:${basis}">${visibleFaces(
+      c,
+    )
+      .map((f, slot) => {
+        const a = c.faces[f] || [],
+          n = Engine.size(a.length);
+        return `<button class="side side${f}" ${f === -1 ? 'data-act="nextGroup"' : `data-face="${f}"`} aria-label="${esc(faceName(f))}，${a.length} 个岗位" style="transform:${rotations[slot]} translateZ(calc(var(--side) / 2));--n:${n}">${Array.from({ length: n * n }, (_, i) => `<span style="--tile:${a[i] ? color(f, 'tile', job(a[i])) : '#ced4df'}"></span>`).join('')}</button>`;
       })
       .join(
         '',
@@ -302,7 +366,7 @@ function label(j) {
 function board() {
   stage.insertAdjacentHTML(
     'beforeend',
-    `<div class="board"><div class="find">${icon('search')}<input id="search" placeholder="搜索${cats[face]}的公司、技能、到岗要求…" value="${esc(query)}" autocomplete="off"><button data-act="clear" title="清空搜索">${icon('close', 16)}</button><span id="amount"></span></div><div class="window"><div class="strip"></div></div><div id="slider"></div></div>`,
+    `<div class="board"><div class="find">${icon('search')}<input id="search" placeholder="搜索${esc(faceName(face))}的公司、技能、到岗要求…" value="${esc(query)}" autocomplete="off"><button data-act="clear" title="清空搜索">${icon('close', 16)}</button><span id="amount"></span></div><div class="window"><div class="strip"></div></div><div id="slider"></div></div>`,
   );
   $('#search').oninput = (e) => {
     query = e.target.value;
@@ -447,7 +511,7 @@ function expanded() {
     'beforeend',
     `<article class="expanded" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')}">${button('back', '收起', 'close', 'plain')}<small>${esc(j.company)} · ${esc(j.field)} · ${esc(j.city)}</small><h2>${fields[detail]}</h2>${
       detail === 'main'
-        ? `<h3>${esc(j.title || cats[face] + '实习生')} · ${esc(j.pay)}</h3><p>来源 · ${esc(j.source)}</p>${j.url?.startsWith('https://mp.weixin.qq.com/') ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">打开公众号原文</a>` : ''}<p>${esc(j.text || '本条为演示数据。')}</p>`
+        ? `<h3>${esc(j.title || faceName(face) + '实习生')} · ${esc(j.pay)}</h3><p>来源 · ${esc(j.source)}</p>${j.url?.startsWith('https://mp.weixin.qq.com/') ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">打开公众号原文</a>` : ''}<p>${esc(j.text || '本条为演示数据。')}</p>`
         : `<ul>${parts(j[detail])
             .map((t) => `<li>${esc(t)}</li>`)
             .join('')}</ul>`
@@ -493,6 +557,7 @@ function createSave() {
     return;
   }
   const c = mkCube(crypto.randomUUID(), name);
+  arrange(c, Engine.layout(db.cfg));
   c.custom = true;
   dialog.close();
   layer = 0;
@@ -517,7 +582,7 @@ function importer() {
       arr
         .map(
           (j) =>
-            `<label class="result"><input type="checkbox" value="${esc(j.id)}" ${existing.has(j.id) ? 'checked disabled' : picked.has(j.id) ? 'checked' : ''}><span>${esc(j.company)} · ${esc(j.field)} ${j.demo ? '<small>示例</small>' : ''}<small>${esc(j.city)}　${esc(j.pay)}　${esc(j.types.map((f) => cats[f]).join(' / ') || '待分类')}</small></span></label>`,
+            `<label class="result"><input type="checkbox" value="${esc(j.id)}" ${existing.has(j.id) ? 'checked disabled' : picked.has(j.id) ? 'checked' : ''}><span>${esc(j.company)} · ${esc(j.field)} ${j.demo ? '<small>示例</small>' : ''}<small>${esc(j.city)}　${esc(j.pay)}　${esc(jobNames(j).join(' / ') || '待分类')}</small></span></label>`,
         )
         .join('') || '<p>未找到相关岗位</p>';
   }
@@ -548,7 +613,7 @@ function showMenu(e) {
   const f = side ? Number(side.dataset.face) : face,
     id = tile ? (layer === 2 ? selected : tile.dataset.id) : null;
   context = { f, id };
-  menu.innerHTML = `<div class="menuTitle">${cats[f]} · 更换面颜色</div><div class="colors">${palette.map(([name, h, s, l], i) => `<button aria-label="${name}" title="${name}" data-color="${i}" style="background:hsl(${h} ${s}% ${l}%)">${current().colors[f] === i ? icon('check', 14) : ''}</button>`).join('')}</div><hr>${id ? button('copy', '复制', 'copy', 'text') + button('cut', '剪切', 'cut', 'text') : ''}${button('paste', '粘贴', 'paste', 'text', clip ? '' : 'disabled')}${button('import', '导入岗位', 'plus', 'text')}${id ? button('delete', '从本面删除', 'delete', 'text danger') : ''}`;
+  menu.innerHTML = `<div class="menuTitle">${esc(faceName(f))} · 更换面颜色</div><div class="colors">${palette.map(([name, h, s, l], i) => `<button aria-label="${name}" title="${name}" data-color="${i}" style="background:hsl(${h} ${s}% ${l}%)">${current().colors[f] === i ? icon('check', 14) : ''}</button>`).join('')}</div><hr>${id ? button('copy', '复制', 'copy', 'text') + button('cut', '剪切', 'cut', 'text') : ''}${button('paste', '粘贴', 'paste', 'text', clip ? '' : 'disabled')}${button('import', '导入岗位', 'plus', 'text')}${id ? button('delete', '从本面删除', 'delete', 'text danger') : ''}`;
   menu.hidden = false;
   menu.style.left = Math.max(6, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top = Math.max(6, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + 'px';
@@ -574,7 +639,7 @@ function paste() {
       clip = null;
     }
   });
-  notify('已粘贴到' + cats[dest]);
+  notify('已粘贴到' + faceName(dest));
 }
 function help() {
   modal(
@@ -601,21 +666,47 @@ function linkEditors(links) {
       )
       .join('') || '<p>尚未填写关注清单，公众号采集已暂停。</p>';
 }
+function categoryEditor() {
+  const el = $('#categories');
+  const update = () => {
+    const chosen = Engine.cleanNames(el.value);
+    $('#catPicks').innerHTML = Engine.suggestions
+      .map(
+        (n) =>
+          `<button type="button" aria-pressed="${chosen.includes(n)}" data-pick="${esc(n)}">${esc(n)}</button>`,
+      )
+      .join('');
+    $('#catInfo').textContent = chosen.length
+      ? `已选 ${chosen.length} 类 · ${Math.ceil(chosen.length / 5)} 组，跨类岗位单独汇总`
+      : '留空使用默认分类。开始整理后，月度魔方按输入顺序排面。';
+  };
+  el.oninput = update;
+  $('#catPicks').onclick = (e) => {
+    const n = e.target.closest('button')?.dataset.pick;
+    if (!n) return;
+    const groups = Engine.cleanNames(el.value);
+    el.value = (groups.includes(n) ? groups.filter((g) => g !== n) : [...groups, n]).join('，');
+    update();
+  };
+  update();
+}
 function settings() {
   const cfg = db.cfg,
-    count = db.jobs.filter((j) => !j.types.length).length;
+    count = db.jobs.filter((j) => !jobNames(j).length).length;
   const names = [...new Set([...cfg.names, ...(status.sources || [])])];
   modal(
     '采集与筛选',
     `<div class="toolbar">${button('manual', '粘贴岗位', 'plus', 'surface text')}${button('pending', `待分类 ${count}`, 'library', 'surface text')}${button('backup', '导出备份', '', 'text surface')}${button('restore', '恢复备份', '', 'text surface')}</div><div class="status"><b>${online ? '本地服务运行中' : '离线浏览模式'}</b> · ${online ? (Engine.subscriptions(cfg).length || status.files ? '已配置来源' : '尚未接入微信数据源') : '启动本地服务后可定时整理'}<br>${online && status.last ? '上次整理 ' + esc(status.last) + ' · 新增 ' + status.added + ' 条' + (status.excluded ? ' · 已跳过清单外或未知来源 ' + status.excluded + ' 条' : '') + (status.errors?.length ? ' · ' + esc(status.errors.join('，')) : '') : '可粘贴招聘原文，或从已授权的订阅和本地文件整理。'}</div>
  <label>我关注的公众号<span class="sub">只采集清单内的账号</span><textarea id="followed" rows="2" placeholder="每行一个公众号全名，留空暂停公众号采集">${esc(cfg.followed)}</textarea></label><p class="note">请按微信关注列表填写，取消关注后从这里移除。仅录入名称无法获取新文章，还需在下方「每日整理时间与数据源」提供订阅地址或导入记录。</p>
  ${fieldInput('keywords', '公众号搜索关键词', cfg.keywords, '多个词用逗号分隔，留空匹配全部')}
- <label>岗位大类<span class="sub">不勾选时不限</span></label>${checks(cats.slice(0, 5), cfg.types, 'type')}
+ <label>岗位大类<span class="sub">可直接输入，用逗号分隔</span><input id="categories" value="${esc(Engine.filters(cfg).join('，'))}" placeholder="例如 买方研究，一级市场，咨询"></label><p id="catInfo"></p><div id="catPicks"></div>
  <div class="pair">${fieldInput('cities', '实习城市', cfg.cities, '如 上海，北京')}${fieldInput('companies', '公司名', cfg.companies, '多个公司用逗号分隔')}</div>
  <label>微信联系人 / 群聊<span class="sub">只整理已勾选来源</span></label><div id="names">${checks(names, cfg.contacts, 'contact')}</div><div class="inline"><input id="newContact" placeholder="填写与导入记录一致的来源名">${button('addName', '添加', '', 'text surface')}</div>
- <details ${Engine.subscriptions(cfg).length ? 'open' : ''}><summary>每日整理时间与数据源</summary>${fieldInput('time', '每日运行时间', cfg.time, '', 'time')}<div id="sources"></div><p>仅整理能匹配关注清单的来源。文章链接仅采集该篇，订阅地址可发现更新。联系人和群聊使用 inbox 文件夹中的 JSON 记录。服务运行时每日执行，未连接个人微信客户端。</p></details>
+ <div class="contactActions">${button('pasteChats', '批量粘贴聊天消息', 'paste', 'text surface', online ? '' : 'disabled')}<small>先添加并勾选联系人或群聊</small></div><p class="note">也可把消息存为 inbox 下的「联系人.群名.txt」，同一文件内的岗位用单独一行 --- 分隔。每日仅整理已勾选的来源。</p>
+ <details ${Engine.subscriptions(cfg).length ? 'open' : ''}><summary>每日整理时间与数据源</summary>${fieldInput('time', '每日运行时间', cfg.time, '', 'time')}<div id="sources"></div><p>仅整理能匹配关注清单的来源。文章链接仅采集该篇，订阅地址可发现更新。联系人和群聊支持 TXT 和 JSON 文件。服务运行时每日执行，未连接个人微信客户端。</p></details>
  <div class="actions">${button('sync', '保存并立即整理', 'refresh', 'surface text', online ? '' : 'disabled')}${button('saveCfg', '保存设置', '', 'primary text')}</div>`,
   );
+  categoryEditor();
   const links = { ...cfg.links };
   linkEditors(links);
   $('#followed').oninput = () => {
@@ -631,12 +722,13 @@ function addName() {
   $('#names').innerHTML = checks([...new Set([...prev, name])], [...checked('contact'), name], 'contact');
   el.value = '';
 }
-async function saveCfg(sync) {
+async function saveCfg(sync, chat = false) {
   addName();
   const cfg = {
     contacts: checked('contact'),
     names: $$('.contact').map((x) => x.value),
-    types: checked('type'),
+    types: [],
+    categories: Engine.cleanNames($('#categories').value),
   };
   for (const k of ['keywords', 'cities', 'companies', 'time', 'followed']) cfg[k] = $('#' + k).value.trim();
   cfg.time ||= '08:00';
@@ -644,13 +736,44 @@ async function saveCfg(sync) {
   cfg.feeds = '';
   if (Engine.subscriptions(cfg).some((x) => !/^https?:\/\//i.test(x.url)))
     return notice('请填写有效的 HTTP 或 HTTPS 订阅地址');
+  if (chat && !cfg.contacts.length) return notice('请先添加并勾选联系人或群聊');
   change(() => (db.cfg = cfg));
   dialog.close();
   if (online && !(await pushConfig())) return;
+  if (chat) {
+    chatForm();
+    return;
+  }
   if (sync) {
     notify('正在整理…');
     await pull(true);
   } else notify('已保存设置');
+}
+function chatForm() {
+  modal(
+    '批量粘贴聊天消息',
+    `<label>消息来自<select id="chatSource">${db.cfg.contacts.map((n) => `<option>${esc(n)}</option>`).join('')}</select></label>
+ <label>招聘消息<textarea id="chatText" rows="8" placeholder="粘贴一份招聘消息&#10;---&#10;再粘贴下一份招聘消息"></textarea></label>
+ <p>一次导入一个来源，用单独一行 --- 分隔不同岗位。按已保存的大类、城市和公司筛选，重复消息会跳过。</p>${actions('筛选并入库', 'saveChats', 'settings')}`,
+  );
+  $('#chatText').focus();
+}
+async function saveChats() {
+  const source = $('#chatSource').value,
+    text = $('#chatText').value.trim();
+  if (!text) return notice('请粘贴招聘内容');
+  if (new TextEncoder().encode(text).length > 115000) return notice('本次内容过长，请分批导入');
+  const btn = $('[data-act="saveChats"]');
+  btn.disabled = true;
+  try {
+    const r = await api('contact', { source, text });
+    dialog.close();
+    await pull();
+    notify(`新增 ${r.added} 条 · 重复 ${r.duplicates} 条 · 未匹配 ${r.skipped} 条`);
+  } catch {
+    btn.disabled = false;
+    notice('未能保存，请检查本地服务和联系人勾选状态');
+  }
 }
 function manual() {
   modal(
@@ -660,9 +783,11 @@ function manual() {
   $('#raw').focus();
 }
 function review(j) {
+  const available = Engine.layout(db.cfg).filter((name, i) => i !== 5 && name);
+  const matched = Engine.labelsFor(j, available).map((t) => available.indexOf(t));
   modal(
     '核对岗位',
-    `<label>岗位大类<span class="sub">多选时自动加入跨类面</span></label>${checks(cats.slice(0, 5), j.types, 'jobtype')}<div class="pair">${[
+    `<label>岗位大类<span class="sub">多选时自动加入跨类面</span></label>${checks(available, matched, 'jobtype')}<div class="pair">${[
       ['company', '公司名'],
       ['city', '实习城市'],
       ['field', '细分方向'],
@@ -677,8 +802,15 @@ function review(j) {
       .join('')}${actions('加入月度魔方', 'commitJob', 'settings')}`,
   );
   $('[data-act=commitJob]').onclick = () => {
-    const record = { ...j, id: j.id || crypto.randomUUID(), types: checked('jobtype') };
-    if (!record.types.length) return notice('请至少选择一个岗位大类');
+    const labels = checked('jobtype').map((i) => available[i]);
+    const record = {
+      ...j,
+      id: j.id || crypto.randomUUID(),
+      manualClasses: true,
+      labels,
+      types: labels.map((t) => cats.indexOf(t)).filter((i) => i >= 0),
+    };
+    if (!labels.length) return notice('请至少选择一个岗位大类');
     for (const key of [
       'company',
       'city',
@@ -693,11 +825,14 @@ function review(j) {
     layer = 1;
     query = '';
     offset = 0;
-    face = record.types[0];
+
     change(() => {
       db.jobs = db.jobs.filter((x) => x.id !== record.id);
       db.jobs.unshift(record);
-      addTo(monthly(record.month), record);
+      const c = monthly(record.month);
+      arrange(c, Engine.layout(db.cfg));
+      face = addTo(c, record)[0];
+      c.page = face < 5 ? 0 : Math.floor((face - 1) / 5);
       db.active = record.month;
     });
     notify('已加入月度魔方');
@@ -708,7 +843,7 @@ function pending() {
     '待分类',
     `<div class="pending">${
       db.jobs
-        .filter((j) => !j.types.length)
+        .filter((j) => !jobNames(j).length)
         .map(
           (j) =>
             `<button data-review="${esc(j.id)}">${esc(j.company)} · ${esc(j.title.slice(0, 40))}</button>`,
@@ -765,18 +900,44 @@ async function pull(run = false) {
     if (data.cfg && !dialog.open) db.cfg = data.cfg;
     const seen = new Set(db.jobs.map((j) => j.id));
     const fresh = data.jobs.filter((j) => !seen.has(j.id));
-    if (fresh.length) {
-      for (const j of fresh) {
-        db.jobs.push(j);
-        addTo(monthly(j.month), j);
+    const groupNames = status.layout || Engine.layout(db.cfg);
+    const target = status.month || Engine.month();
+    let rearranged = false;
+    if (status.layout && (db.lastLayout !== JSON.stringify([target, groupNames]) || run)) {
+      rearranged = arrange(monthly(target), groupNames);
+      db.lastLayout = JSON.stringify([target, groupNames]);
+    }
+    for (const j of fresh) {
+      const c = monthly(j.month);
+      if (!c.layout && !c.faces.flat().length) arrange(c, groupNames);
+      if (!Engine.destinations(j, namesFor(c)).length && jobNames(j).length) {
+        const missing = jobNames(j).filter((t) => !namesFor(c).includes(t));
+        if (missing.length) arrange(c, Engine.layout({ categories: [...namesFor(c), ...missing] }));
       }
+      db.jobs.push(j);
+      addTo(c, j);
+    }
+    if (fresh.length) {
       undo = [];
       redo = [];
-      if (!layer && current().id === 'demo' && fresh.some((j) => j.types.length))
-        db.active = fresh.find((j) => j.types.length).month;
-      if (!dialog.open && !layer) render();
-      else if (!dialog.open && layer === 1 && document.activeElement !== $('#search')) render();
     }
+    const opening = fresh.find((j) => jobNames(j).length);
+    if (current().id === 'demo' && (opening || (run && Engine.filters(db.cfg).length))) {
+      db.active = opening?.month || target;
+      layer = 0;
+      rearranged = true;
+    }
+    if (rearranged) {
+      clip = null;
+      layer = 0;
+      basis = new DOMMatrix();
+    }
+    if (
+      !dialog.open &&
+      (fresh.length || rearranged) &&
+      (!layer || (layer === 1 && document.activeElement !== $('#search')))
+    )
+      render();
     monthly(Engine.month());
     save();
     if (run || fresh.length)
@@ -785,7 +946,9 @@ async function pull(run = false) {
           (status.errors.length
             ? '，有来源读取失败，请查看设置'
             : !Engine.followedNames(db.cfg).length
-              ? '，公众号清单为空，已暂停公众号采集'
+              ? db.cfg.contacts?.length
+                ? ''
+                : '，公众号清单为空，已暂停公众号采集'
               : status.excluded
                 ? '，已跳过清单外或未知来源 ' + status.excluded + ' 条'
                 : status.files || Engine.subscriptions(db.cfg).length
@@ -798,6 +961,8 @@ async function pull(run = false) {
   }
 }
 const commands = {
+  prevGroup: () => changePage(-1),
+  nextGroup: () => changePage(1),
   home,
   back: goBack,
   library,
@@ -810,6 +975,8 @@ const commands = {
   backup,
   restore,
   addName,
+  saveChats,
+  pasteChats: () => saveCfg(false, true),
   close: () => dialog.close(),
   saveCfg: () => saveCfg(false),
   sync: () => saveCfg(true),
@@ -945,9 +1112,11 @@ function restore() {
         !backup.cubes.some((c) => c.id === backup.active) ||
         !backup.cubes.every(
           (c) =>
-            c.faces.length === 6 &&
+            c.faces.length >= 6 &&
+            (!c.layout ||
+              (c.layout.length === c.faces.length && c.layout.every((n) => typeof n === 'string'))) &&
             c.faces.every((a) => Array.isArray(a) && a.every((id) => ids.has(id))) &&
-            c.colors.length === 6 &&
+            c.colors.length === c.faces.length &&
             c.colors.every((p) => Number.isInteger(p) && palette[p]),
         )
       )
@@ -983,4 +1152,3 @@ function restore() {
   };
   picker.click();
 }
-

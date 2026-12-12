@@ -1315,3 +1315,78 @@ input[type='checkbox'] {
 .toolbar .text {
   padding-inline: 9px;
 }
+#catPicks,
+.groups,
+.contactActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+#catPicks button {
+  padding: 4px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #576b87;
+  background: #f3f6fa;
+  border: 1px solid #e5eaf3;
+}
+#catPicks button:hover {
+  border-color: #8da9df;
+}
+#catPicks [aria-pressed='true'] {
+  background: #e5eefd;
+  color: #345ba6;
+  border-color: #aac2ed;
+}
+#catPicks [aria-pressed='true']::before {
+  content: '✓';
+  font-size: 12px;
+}
+#catInfo,
+.note {
+  margin: 6px 0 10px;
+  line-height: 1.7;
+}
+.groups {
+  margin: 8px 6px;
+  font-size: 13px;
+  color: #7184a3;
+  gap: 10px;
+}
+.groups button {
+  width: 29px;
+  height: 29px;
+  background: white;
+  border-radius: 50%;
+  border: 1px solid #e5eaf3;
+}
+.leg span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.leg b {
+  flex: none;
+}
+.contactActions {
+  margin-top: 12px;
+  gap: 14px;
+}
+#chatSource {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid #d8dfeb;
+  background: #fbfcfe;
+}
+@media (max-width: 820px) {
+  .groups {
+    grid-column: 1/-1;
+    justify-content: center;
+    margin: 2px;
+  }
+}

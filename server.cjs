@@ -62,6 +62,8 @@ function article(html, url) {
     .map((v) => ({ source, kind: 'public', text: v.trim(), title, date, url }));
 }
 function decode(raw, source) {
+  const chatFile = source?.match(/^联系人[.](.+)[.]txt$/i);
+  if (chatFile) return Engine.contactRows(chatFile[1].trim(), raw);
   const input = raw.replace(/^\uFEFF/, '').trim();
   if (input.startsWith('<')) {
     const tag = (str, name) =>
@@ -228,6 +230,8 @@ function start() {
     state.jobs.unshift(...added);
     const d = new Date();
     state.status = {
+      layout: Engine.layout(latest),
+      month: Engine.month(d),
       last: d.toLocaleString('zh-CN', { hour12: false }),
       added: added.length,
       files: names.length,
@@ -309,6 +313,8 @@ function start() {
           if (
             !/^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.time) ||
             !['contacts', 'names', 'types'].every((k) => Array.isArray(cfg[k])) ||
+            (cfg.categories !== undefined &&
+              (!Array.isArray(cfg.categories) || cfg.categories.some((x) => typeof x !== 'string'))) ||
             typeof cfg.feeds !== 'string' ||
             typeof cfg.followed !== 'string'
           )
@@ -316,6 +322,24 @@ function start() {
           state.cfg = cfg;
           persist();
           return send(200, { ok: true });
+        }
+        if (url === '/api/contact') {
+          const { source, text } = JSON.parse(body);
+          const cfg = state.cfg || defaults;
+          if (typeof source !== 'string' || !cfg.contacts.includes(source) || typeof text !== 'string')
+            return send(400, {});
+          const rows = Engine.contactRows(source, text);
+          const candidates = processRows(rows, cfg, new Set());
+          const known = new Set(state.jobs.map((j) => j.id));
+          const added = candidates.filter((j) => !known.has(j.id));
+          state.jobs.unshift(...added);
+          state.status = { ...state.status, layout: Engine.layout(cfg), month: Engine.month() };
+          persist();
+          return send(200, {
+            added: added.length,
+            duplicates: candidates.length - added.length,
+            skipped: rows.length - candidates.length,
+          });
         }
         if (url === '/api/collect') return send(200, await run());
       }
