@@ -2,9 +2,9 @@
 (function (root) {
   const categories = ['行业研究', '量化研究', '策略研究', '投资银行', '资产管理', '跨类岗位'];
   const rules = [
-    /行业研究|行研|行业分析|产业研究|产业分析|证券研究|基本面研究/,
+    /行业研究|(?<!进)行研|行业分析|行业趋势跟踪|产业研究|产业分析|证券研究|基本面研究/,
     /量化|高频交易|因子研究|算法交易|quant/i,
-    /策略研究|策略分析|宏观|战略研究|资产配置|策略实习/,
+    /策略组|量化策略|策略研究|策略分析|宏观|战略研究|资产配置|策略实习/,
     /投资银行|投行|并购|IPO|股权融资|债券承销/i,
     /资产管理|资管|基金研究|投资助理|投资研究|固收|风控|投研|基金经理|私募股权/,
   ];
@@ -39,7 +39,7 @@
   }
   function publicationDate(row) {
     const label = row.text?.match(/(?:^|[\n；;【\s])(?:岗位发布日期|发布日期|发布时间|发布于|信息日期|消息时间|发送时间)[】 \t：:]*([^\n；;，,]+)/)?.[1];
-    return dateOnly(row.date || label || row.fallbackDate);
+    return dateOnly(row.date || label || row.digestDate || row.fallbackDate);
   }
   function dateIssue(row, range) {
     const date = publicationDate(row);
@@ -54,13 +54,13 @@
   }
   const extraRules = new Map([
     ['买方研究', /买方研究|买方投研|买方行研|买方分析/],
-    ['一级市场', /一级市场|风险投资|创业投资|股权投资|私募股权|\b(?:VC|PE)\b/i],
+    ['一级市场', /一级市场|风险投资|创业投资|股权投资|私募股权|\b(?:VC|PE|FA)\b/i],
     ['咨询', /管理咨询|战略咨询|咨询顾问|咨询实习|咨询分析|商业咨询|咨询岗/],
     ['商业分析', /商业分析|商分|business analys/i],
-    ['数据分析', /数据分析|数据科学|data analys/i],
+    ['数据分析', /数据分析|数据科学|数据.{1,3}分析报告|data analys/i],
     ['产品经理', /产品经理|产品实习|产品助理|产品策划/],
     ['风险管理', /风险管理|风险控制|风控|信用风险/],
-    ['固定收益', /固定收益|固收|债券研究/],
+    ['固定收益', /固定收益|固收|债券研究|债券团队/],
     ['市场营销', /市场营销|品牌营销|市场推广|营销实习/],
     ['财务审计', /财务|审计|会计/],
   ]);
@@ -101,6 +101,7 @@
   }
   function labelsFor(row, names) {
     const known = cleanNames(row.labels || row.types || []);
+    if (row.roleContext) return names.filter(n => n && (known.includes(n) || matchesType(n, row.roleContext)));
     const title = [row.title, row.role, row.field].filter(Boolean).join(' ');
     const found = names.filter((n) => n && (known.includes(n) || matchesType(n, title)));
     return found.length ? found : names.filter((n) => n && matchesType(n, row.text || ''));
@@ -144,7 +145,8 @@
           .filter((x) => Number.isInteger(x) && x >= 0 && x < 5)
       : [];
     let types = [...new Set(explicit.length ? explicit : classify(title))];
-    if (!types.length) types = classify(text);
+    if (row.roleContext) types = [...new Set([...explicit, ...classify(row.roleContext)])];
+    else if (!types.length) types = classify(text);
     const selected = filters(cfg);
     const labels = selected.length ? labelsFor({ ...row, title, text }, selected) : cleanNames(types);
     if (!selected.length && row.kind === 'excel') {
@@ -153,8 +155,11 @@
       for (const name of [...typed, ...inferred]) if (!labels.includes(name)) labels.push(name);
     }
     if (selected.length && !labels.length) return null;
+    const direction = /半导体|新能源|人工智能|(?<![a-z])AI(?![a-z])|医药|医疗|消费|科技|配送|多资产|固收|固定收益|债券|策略|衍生品|Derivatives|FA(?![a-z])/i;
+    const focus = row.roleContext && (title.match(direction)?.[0] || row.roleContext.match(direction)?.[0]?.replace(/^策略$/, '综合') || '综合');
+    const shorthand = { 人工智能:'AI', 固定收益:'固收', Derivatives:'衍生品' };
     const field =
-      row.field ||
+      row.field || shorthand[focus] || focus ||
       read('方向|细分领域') ||
       match(
         /(半导体|新能源|新消费|人工智能|AI|TMT|医药|电子|汽车|消费|传媒|计算机|互联网|机械|有色|化工|军工|食品饮料|多因子|高频|机器学习|期权|宏观|固收|债券|并购|风控|基金|策略|投研)/i,
@@ -187,6 +192,12 @@
       row.duties || linesFor(/职责|职能|负责|工作内容|协助|参与|撰写|跟踪|整理/) || '工作职责未注明';
     const date = publicationDate(row);
     const job = {
+      ...(row.roleContext ? {roleContext:row.roleContext} : {}),
+      ...(row.email ? {email:row.email} : {}),
+      ...(row.application ? {application:row.application} : {}),
+      ...(row.highlight ? {highlight:row.highlight} : {}),
+      ...(date && !row.date && !publicationDate({...row, digestDate:'',fallbackDate:''}) ?
+        {dateSource:row.digestDate ? '汇总日期' : '补填日期'} : {}),
       company,
       city,
       field,

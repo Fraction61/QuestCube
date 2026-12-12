@@ -61,3 +61,17 @@ test('custom category and unclassified rows survive without a preset filter',()=
   assert.deepEqual(rows.map(r=>r.job.labels),[['文创'],[]]);
   assert.ok(rows.every(r=>!r.reason));
 });
+
+test('digest date is a fallback and category matching ignores eligibility and application text', () => {
+  const cfg = {categories: ['行研', '策略', '量化', '数据分析']};
+  const base = {company:'示例公司',role:'量化策略实习生',digestDate:range.start,
+    roleContext:'量化策略实习生\n进行研究，构建量化模型',text:'要求具有数据分析能力，行研经历优先。投递截止时间：2027年1月1日'};
+  const [a,b,c] = preview([base, {...base,date:'2026-11-01'}, {...base,text:'发布日期：2026-12-01'}],cfg,[],range.end,range);
+  assert.equal(a.job.date, range.start);
+  assert.equal(a.job.dateSource, '汇总日期');
+  assert.deepEqual(a.job.labels, ['策略研究','量化研究']);
+  assert.deepEqual(destinations(a.job,layout(cfg)), [1,2,5]);
+  assert.equal(b.reason,'超出最近一个月');
+  assert.equal(c.job.date,'2026-12-01');
+  assert.equal(c.job.dateSource,undefined);
+});

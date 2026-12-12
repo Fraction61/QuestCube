@@ -7,10 +7,14 @@ import re
 import csv
 import zipfile
 import posixpath
+from itertools import zip_longest
 from defusedxml import ElementTree
+from digest import digest_date, unfold
 
 
 COLUMNS = {
+    'combined': '公司及岗位名称 公司及岗位 公司和岗位 公司与岗位 公司/岗位 公司名称及岗位名称 公司及职位名称 企业及岗位名称',
+    'summary': '招聘详情 招聘信息 岗位详情 职位详情 招聘简章 实习详情',
     'company': '公司 公司名称 公司名 机构 企业 企业名称 招聘公司 单位 招聘单位 实习单位 公司简称 所属公司 公司/机构 机构名称 企业全称 用人单位 企业简称 公司全称 company employer',
     'role': '实习岗位 岗位 职位方向 招聘职位名称 岗位/职位 招聘岗位名称 实习岗位名称 招聘方向 岗位名称 招聘岗位 职位 职位名称 招聘职位 实习职位 position role title',
     'category': '领域分类 大类 职能类别 岗位大类 岗位类别 岗位类型 职位类别 职位类型 实习类型 职位大类 category',
@@ -45,34 +49,43 @@ def display(value, key, epoch):
     return str(value).strip()[:5000]
 
 
-def records(rows, name, epoch, links=None):
+def records(rows, name, epoch, links=None, styled=False):
+    date_hint, yellow_legend, blocks = '', False, 0
     keys, headings, result = [], [], []
     for index, values in enumerate(rows, 1):
         if index > 10000:
             raise ValueError('每张工作表最多读取 10000 行')
-        values = values[:100]
+        cells = values[:100]
+        values = [c.value for c in cells] if styled else cells
         if not any(v is not None and str(v).strip() for v in values):
             continue
-        if not keys or any(identify(str(v)) in ('role', 'company') for v in values if v):
+        if not keys or any(identify(str(v)) in ('role', 'company', 'combined') for v in values if v):
             candidate = [identify(str(x)) if x else None for x in values]
-            if len(set(candidate) - {None}) >= 2 and ('role' in candidate or 'company' in candidate):
+            if len(set(candidate) - {None}) >= 2 and set(candidate).intersection(('role','company','combined')):
                 keys = candidate
                 headings = [str(v or '').strip()[:100] for v in values]
                 continue
         if not keys:
+            title = ' '.join(str(x) for x in values if x)
+            date_hint = digest_date(title) or date_hint
+            yellow_legend |= '黄' in title and ('转正' in title or '全职' in title)
             continue
-        row, details = {}, []
+        row, details, extras = {}, [], []
+        combined = 'combined' in keys
         row_links = links.get(index, {}) if links else {}
-        for col, (heading, key, value) in enumerate(zip(headings, keys, values)):
+        for col, (heading, key, value) in enumerate(zip_longest(headings, keys, values)):
             if key == 'apply' and col in row_links:
                 row.setdefault('url', row_links[col])
             val = display(value, key, epoch)
+            if combined and not heading and val:
+                extras.append(val)
             if not val or not heading:
                 continue
             if key == 'date':
                 if key not in row or heading != '日期':
                     row[key] = val
             elif key == 'apply':
+                row['application'] = val
                 if re.match('^https?://', val, re.I):
                     row.setdefault('url', val)
             elif key:
@@ -80,15 +93,28 @@ def records(rows, name, epoch, links=None):
                     val = heading + '：' + val
                 row[key] = (row.get(key, '') + '\n' + val).strip()
             details.append(heading + '：' + display(value, key, epoch))
-        if not row.get('company') and not row.get('role'):
+        if not row.get('company') and not row.get('role') and not row.get('combined'):
             continue
         if len(row_links) == 1:
             row.setdefault('url', next(iter(row_links.values())))
         if row.get('category'):
             row['types'] = re.split(r'[,，、；;/\n]+', row.pop('category'))
         row.update(text='\n'.join(details), sheet=name, line=index)
-        result.append(row)
-    return {'name': name, 'columns': [h for h,k in zip(headings,keys) if k], 'rows': result}
+        blocks += 1
+        if row.get('combined'):
+            highlight = yellow_legend and styled and any(is_yellow(cell) for cell in cells if cell.value is not None)
+            result.extend(unfold(row, extras, highlight, date_hint))
+        else:
+            result.append(row)
+    return {'name': name, 'columns': [h for h,k in zip(headings,keys) if k], 'rows': result,
+            'blocks':blocks, 'digestDate':date_hint if 'combined' in keys else ''}
+
+
+def is_yellow(cell):
+    fill = cell.fill
+    color = fill.fgColor
+    return fill.patternType == 'solid' and ((color.type == 'rgb' and color.rgb[-6:].upper() == 'FFFF00')
+                                            or (color.type == 'indexed' and color.indexed in (5, 13)))
 
 
 def xlsx_links(archive, sheet_path):
@@ -129,7 +155,7 @@ def spreadsheet(blob, ext):
                     sheet.reset_dimensions()
                     with zipfile.ZipFile(io.BytesIO(blob)) as archive:
                         links = xlsx_links(archive, sheet._worksheet_path)
-                    yield records(sheet.iter_rows(values_only=True, max_col=100), sheet.title, book.epoch.date(), links)
+                    yield records(sheet.iter_rows(max_col=100), sheet.title, book.epoch.date(), links, styled=True)
         finally:
             book.close()
     elif blob.startswith(bytes.fromhex('D0CF11E0')):

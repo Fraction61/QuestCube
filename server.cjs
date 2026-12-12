@@ -9,6 +9,7 @@ const port = Number(process.env.PORT || 4317);
 const data = path.join(process.env.INTERN_CUBE_STORE || __dirname, 'data');
 const legacy = path.join(data, 'collector.json');
 const store = path.join(data, 'excel.json');
+const prepared = path.join(data, 'prepared.json');
 const python = path.join(__dirname, 'data', 'bridge-env', 'Scripts', 'python.exe');
 const maxBytes = 8 * 1024 * 1024;
 
@@ -52,7 +53,7 @@ function start() {
     fs.renameSync(store + '.tmp', store);
   }
   if (!fs.existsSync(store)) persist();
-  const assets = new Set(['index.html','mark.svg','style.css','app.js','engine.js','demo.js','excel.js','template.xlsx']);
+  const assets = new Set(['index.html','mark.svg','style.css','app.js','engine.js','demo.js','excel.js']);
   const types = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};
   const server = http.createServer(async (req, res) => {
     function send(code, body) {
@@ -65,11 +66,6 @@ function start() {
       const url = new URL(req.url, 'http://' + host);
       const asset = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
       if (req.method === 'GET' && assets.has(asset)) {
-        if (asset === 'template.xlsx') {
-          res.writeHead(200, {'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Disposition':'attachment; filename=InternCube.xlsx'});
-          return res.end(fs.readFileSync(path.join(__dirname,'public',asset)));
-        }
         res.writeHead(200, {
           'Content-Type': types[path.extname(asset)] + ';charset=utf-8', 'Cache-Control':'no-cache',
           'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
@@ -77,7 +73,8 @@ function start() {
         return res.end(fs.readFileSync(path.join(__dirname,'public',asset)));
       }
       if (req.method === 'GET' && url.pathname === '/api/state')
-        return send(200, {...state, excel:fs.existsSync(python)});
+        return send(200, {...state, excel:fs.existsSync(python),
+          prepared:fs.existsSync(prepared) ? JSON.parse(fs.readFileSync(prepared, 'utf8')) : undefined});
       if (req.method !== 'POST' || !['/api/settings', '/api/excel'].includes(url.pathname)) return send(404, {});
       const excel = url.pathname === '/api/excel';
       if (req.headers['content-type'] !== (excel ? 'application/octet-stream' : 'application/json')) return send(415, {});
@@ -103,5 +100,25 @@ function start() {
   });
   server.listen(port, host, () => console.log(`InternCube http://${host}:${port}`));
 }
-if (require.main === module) start();
+// Stage a spreadsheet supplied locally without exposing a filesystem reader over HTTP.
+async function prepare(file) {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  if (!['xlsx','xls','csv'].includes(ext) || fs.statSync(file).size > maxBytes) throw Error('不支持的表格或文件过大');
+  const {cfg, jobs} = JSON.parse(fs.readFileSync(store, 'utf8'));
+  const blob = fs.readFileSync(file);
+  const {sheets} = await extract(blob, ext);
+  const rows = sheets.flatMap(sheet => sheet.rows.map(row => ({...row,
+    source:`${path.basename(file)} · ${sheet.name} · 第 ${row.line} 行`})));
+  const preview = Engine.preview(rows, cfg, jobs, '');
+  const selected = rows.filter((_,i) => !preview[i].reason);
+  if (!selected.length) throw Error('没有符合筛选条件的新岗位');
+  const id = require('node:crypto').createHash('sha256').update(blob).update(JSON.stringify(cfg)).digest('hex');
+  fs.writeFileSync(prepared+'.tmp', JSON.stringify({id,rows:selected}));
+  fs.renameSync(prepared+'.tmp', prepared);
+  console.log(`共识别 ${rows.length} 个岗位，准备导入 ${selected.length} 个`);
+}
+if (require.main === module) {
+  if (process.argv[2] === '--prepare') prepare(process.argv[3]).catch(err => {console.error(err.message);process.exitCode=1;});
+  else start();
+}
 module.exports = { extract };

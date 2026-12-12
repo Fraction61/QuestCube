@@ -517,13 +517,22 @@ function net() {
       .join('')}</div>`,
   );
 }
+function applicationInfo(j) {
+  const actions = [];
+  if (/^https?:\/\//i.test(j.url)) actions.push(`<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">打开岗位链接</a>`);
+  if (/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i.test(j.email)) actions.push(`<a href="mailto:${esc(j.email)}">${esc(j.email)}</a>`);
+  return `<p>${j.date ? `${esc(j.dateSource || '发布日期')} ${esc(j.date)}<br>` : ''}${esc(j.source)}</p>` +
+    (j.highlight ? `<mark>${esc(j.highlight)}</mark>` : '') +
+    (actions.length ? `<p class="applyLinks">${actions.join('<br>')}</p>` : '') +
+    (j.application && j.application !== j.url && j.application !== j.email ? `<p>${esc(j.application)}</p>` : '');
+}
 function expanded() {
   const j = job(selected);
   stage.insertAdjacentHTML(
     'beforeend',
     `<article class="expanded" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')}">${button('back', '收起', 'close', 'plain')}<small>${esc(j.company)} · ${esc(j.field)} · ${esc(j.city)}</small><h2>${fields[detail]}</h2>${
       detail === 'main'
-        ? `<h3>${esc(j.title || faceName(face) + '实习生')} · ${esc(j.pay)}</h3><p>来源 · ${esc(j.source)}</p>${/^https?:\/\//i.test(j.url) ? `<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">打开原文或岗位链接</a>` : ''}<p>${esc(j.text || '本条为演示数据。')}</p>`
+        ? `<h3>${esc(j.title || faceName(face) + '实习生')} · ${esc(j.pay)}</h3>${applicationInfo(j)}<p>${esc(j.text || '本条为演示数据。')}</p>`
         : `<ul>${parts(j[detail])
             .map((t) => `<li>${esc(t)}</li>`)
             .join('')}</ul>`
@@ -656,7 +665,7 @@ function paste() {
 function help() {
   modal(
     '使用帮助',
-    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。每行一个岗位，确认预览后按发布日期归档。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
   );
 }
 const checks = (a, checked, cls) =>
@@ -844,6 +853,7 @@ async function pull() {
     }
     save();
     if (!dialog.open) render();
+    return data.prepared;
   } catch { online = false; }
 }
 const commands = {

@@ -1396,7 +1396,12 @@ input[type='checkbox'] {
 }
 .importNote, .dateLine, .pageBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .importNote { margin: 8px 0 14px; }
-.importNote a { color: #426aae; white-space: nowrap; }
+.excelDialog mark, .expanded mark { font-size: 12px; border-radius: 5px; background: #ffedb2; color: #77561f; padding: 2px 5px; }
+.expanded p, .applyLinks { overflow-wrap: anywhere; }
+.excelDialog:has(.excelScroll) #dropFile { padding: 8px 14px; flex-direction: row; }
+.excelDialog:has(.excelScroll) .importNote { display:none; }
+.excelDialog:has(.excelScroll) #fileInfo { margin-top: 10px; }
+.excelDialog:has(.excelScroll) .excelScroll { max-height: min(42dvh, 460px); }
 #fileInfo:not(:empty) { white-space: pre-line; overflow-wrap: anywhere; max-height: 86px; overflow: auto; padding: 9px 12px; background: #f4f7fc; border-radius: 10px; }
 .dateLine { margin: 12px 0; flex-wrap: wrap; font-size: 14px; }
 .dateLine small, .excelDialog td small { display: block; }
