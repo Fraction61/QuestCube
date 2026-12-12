@@ -1,5 +1,11 @@
 # QuestCube · 实习信息魔方
 
+**网页版（GitHub Pages）：** https://fraction61.github.io/QuestCube/
+
+网页版是独立静态副本，访客的魔方和岗位数据保存在各自浏览器中。Excel 文件由浏览器本地读取；发布版适用于包含“公司”和“岗位”列的标准表格。完整版本地版仍使用 `public/` 与 Node/Python 表格解析服务。
+
+GitHub Pages 从 `main` 分支的 `/docs` 目录发布；网页源码位于 `docs/`，本地版位于 `public/`。
+
 本地运行的实习岗位整理网站。导入 Excel 或 CSV 后，可以核对每一行的识别结果、调整筛选条件、勾选岗位，再按发布日期归入月度 3D 魔方。项目采用 [MIT 许可](LICENSE)。
 
 ## 在 Windows 打开
