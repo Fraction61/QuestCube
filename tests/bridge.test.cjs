@@ -1,0 +1,39 @@
+const test = require('node:test'),
+  assert = require('node:assert/strict');
+const { enrich, keepPending, key } = require('../bridge.cjs');
+const { article } = require('../server.cjs');
+const msg = (text, source = '实习群') => ({ kind: 'contact', source, text });
+test('only selected chats can resolve links, article authors must be followed', async () => {
+  const cfg = { contacts: ['实习群'], followed: '实习资讯' };
+  const urls = [];
+  const reader = async (url) => {
+    urls.push(url);
+    return Buffer.from(
+      `<h1 id="activity-name">行研实习</h1><span id="js_name">${url.endsWith('one') ? '实习资讯' : '未关注'}</span><div id="js_content">星辰证券 上海</div>`,
+    );
+  };
+  const p = 'https://mp.weixin.qq.com/s/';
+  const r = await enrich(
+    [msg(p + 'one'), msg(p + 'one'), msg(p + 'two'), msg(p + 'three', '其他群')],
+    cfg,
+    article,
+    reader,
+  );
+  assert.deepEqual(urls, [p + 'one', p + 'two']);
+  assert.deepEqual(
+    r.rows.filter((j) => j.kind === 'public').map((j) => j.source),
+    ['实习资讯'],
+  );
+});
+test('hosted sheet links survive for manual export, resolved links stay closed', async () => {
+  const cfg = { contacts: ['实习群'] };
+  const url = 'https://docs.qq.com/sheet/test';
+  const r = await enrich([msg(url)], cfg, article, () => assert.fail());
+  const state = {};
+  keepPending(state, r.pending, cfg);
+  assert.equal(state.pendingLinks[0].url, url);
+  state.pendingLinks = [];
+  state.resolved = [key(url)];
+  keepPending(state, r.pending, cfg);
+  assert.equal(state.pendingLinks.length, 0);
+});

@@ -4,6 +4,7 @@ const fs = require('node:fs'),
   http = require('node:http'),
   crypto = require('node:crypto');
 const Engine = require('./public/engine.js');
+const bridge = require('./bridge.cjs');
 const dir = process.env.INTERN_CUBE_STORE || __dirname,
   inbox = path.join(dir, 'inbox'),
   store = path.join(dir, 'data'),
@@ -168,6 +169,74 @@ function start() {
   const state = fs.existsSync(file)
     ? JSON.parse(fs.readFileSync(file, 'utf8'))
     : { cfg: null, jobs: [], status: { errors: [], sources: [], added: 0, files: 0 } };
+  state.status.bridgeInstalled = bridge.available();
+  let scanning = null;
+  async function receive(input, cfg) {
+    const result = await bridge.enrich(input, cfg, article);
+    if (cfg !== state.cfg) throw Error('设置已变更');
+    const candidates = processRows(result.rows, cfg, new Set());
+    const known = new Set(state.jobs.map((j) => j.id));
+    const added = candidates.filter((j) => !known.has(j.id));
+    state.jobs.unshift(...added);
+    bridge.keepPending(state, result.pending, cfg);
+    Object.assign(state.status, { layout: Engine.layout(cfg), month: Engine.month() });
+    persist();
+    return {
+      added: added.length,
+      duplicates: candidates.length - added.length,
+      skipped: Math.max(0, result.rows.length - candidates.length),
+      pending: result.pending.length,
+    };
+  }
+  async function scan() {
+    const cfg = state.cfg;
+    if (!cfg?.contacts.length || !cfg.autoWeixin || !bridge.available()) return;
+    const stamp = () => new Date().toLocaleString('zh-CN', { hour12: false });
+    try {
+      const response = await bridge.worker({
+        op: 'scan',
+        contacts: cfg.contacts,
+        anchors: state.anchors || {},
+        scrollWindow: cfg.scrollWindow !== false,
+        switchChats: cfg.switchChats === true,
+        windowOCR: cfg.windowOCR !== false,
+      });
+      if (cfg !== state.cfg) return;
+      const results = Object.entries(response.sources).filter(([source]) => cfg.contacts.includes(source));
+      // The index contains digests only. Forget it when filters change.
+      const prior = new Set(state.checkedMessages || []);
+      const records = [];
+      for (const [source, r] of results)
+        for (const text of r.texts) {
+          const key = crypto
+            .createHash('sha256')
+            .update(JSON.stringify([source, text]))
+            .digest('hex');
+          if (!prior.has(key)) records.push({ source, kind: 'contact', text });
+          prior.add(key);
+        }
+      const stats = records.length ? await receive(records, cfg) : { added: 0 };
+      if (state.cfg !== cfg) return;
+      state.checkedMessages = [...prior].slice(-10000);
+      const anchors = new Map(Object.entries(state.anchors || {}));
+      for (const [name, r] of results) if (r.anchors.length) anchors.set(name, r.anchors);
+      state.anchors = Object.fromEntries(anchors);
+      state.status.reader = {
+        last: stamp(),
+        state: response.state,
+        added: stats.added,
+        details: results.map(([source, r]) => ({ source, mode: r.mode })),
+      };
+      if (results.length) state.status.lastReadable = stamp();
+    } catch {
+      if (cfg === state.cfg) state.status.reader = { last: stamp(), state: 'error', details: [] };
+    }
+    persist();
+  }
+  function readWeixin() {
+    if (!scanning) scanning = scan().finally(() => (scanning = null));
+    return scanning;
+  }
   function persist() {
     fs.writeFileSync(file + '.tmp', JSON.stringify(state));
     fs.renameSync(file + '.tmp', file);
@@ -175,7 +244,9 @@ function start() {
   function files() {
     return fs
       .readdirSync(inbox, { withFileTypes: true })
-      .filter((x) => x.isFile() && /\.(json|xml|txt|rss|atom)$/i.test(x.name))
+      .filter(
+        (x) => x.isFile() && (/\.(json|xml|txt|rss|atom)$/i.test(x.name) || bridge.supported.test(x.name)),
+      )
       .map((x) => x.name);
   }
   let running;
@@ -189,7 +260,16 @@ function start() {
       try {
         const p = path.join(inbox, name);
         if (fs.statSync(p).size > 8388608) throw Error('文件超过 8 MB');
-        rows.push(...decode(fs.readFileSync(p, 'utf8'), name));
+        if (bridge.supported.test(name)) {
+          const src = name.match(/^联系人\.(.+?)(?:--.*?)?\.[^.]+$/)?.[1];
+          if (!src) {
+            errors.push('附件需要以「联系人.来源名--」开头');
+            continue;
+          }
+          sources.add(src);
+          if (cfg.contacts.includes(src))
+            rows.push(...(await bridge.extract(src, path.extname(name).slice(1), fs.readFileSync(p))));
+        } else rows.push(...decode(fs.readFileSync(p, 'utf8'), name));
       } catch (e) {
         errors.push(name + ' 读取失败');
       }
@@ -224,12 +304,16 @@ function start() {
         );
     });
     for (const r of rows) if (r.kind === 'contact') sources.add(r.source);
+    const enriched = await bridge.enrich(rows, cfg, article);
     const latest = state.cfg || defaults;
+    if (state.cfg && state.cfg !== cfg) return state;
+    bridge.keepPending(state, enriched.pending, latest);
     const excluded = rows.filter((r) => r.kind === 'public' && !Engine.permitted(r, latest)).length;
-    const added = processRows(rows, latest, new Set(state.jobs.map((j) => j.id)));
+    const added = processRows(enriched.rows, latest, new Set(state.jobs.map((j) => j.id)));
     state.jobs.unshift(...added);
     const d = new Date();
     state.status = {
+      ...state.status,
       layout: Engine.layout(latest),
       month: Engine.month(d),
       last: d.toLocaleString('zh-CN', { hour12: false }),
@@ -257,6 +341,14 @@ function start() {
         console.error('Daily import:', e.message);
       }
     }
+  }
+  function publicState() {
+    return {
+      cfg: state.cfg,
+      jobs: state.jobs,
+      pendingLinks: state.pendingLinks || [],
+      status: { ...state.status, files: files().length },
+    };
   }
   const assets = {
     '/': 'index.html',
@@ -299,14 +391,42 @@ function start() {
         res.end(fs.readFileSync(path.join(__dirname, 'public', name)));
         return;
       }
-      if (req.method === 'GET' && url === '/api/state')
-        return send(200, { ...state, status: { ...state.status, files: files().length } });
+      if (req.method === 'GET' && url === '/api/state') return send(200, publicState());
       if (req.method === 'POST' && req.headers['content-type'] === 'application/json') {
         let body = '';
         req.setEncoding('utf8');
         for await (const chunk of req) {
           body += chunk;
-          if (body.length > 128000) return send(413, {});
+          if (body.length > (url === '/api/attachment' ? 11500000 : 128000)) return send(413, {});
+        }
+        if (url === '/api/probe') {
+          if (!bridge.available()) return send(200, { installed: false });
+          const result = await bridge.worker({ op: 'probe' });
+          return send(200, {
+            installed: true,
+            ocr: result.ocr,
+            excel: result.excel,
+            windows: result.windows.length,
+            lists: result.windows.some((x) => x.lists.length),
+          });
+        }
+        if (url === '/api/scan') {
+          await readWeixin();
+          return send(200, state.status.reader || {});
+        }
+        if (url === '/api/resolve') {
+          const { link } = JSON.parse(body);
+          state.resolved = [...new Set([...(state.resolved || []), bridge.key(link)])].slice(-2000);
+          state.pendingLinks = (state.pendingLinks || []).filter((x) => x.url !== link);
+          persist();
+          return send(200, { ok: true });
+        }
+        if (url === '/api/attachment') {
+          const { source, ext, data } = JSON.parse(body);
+          const cfg = state.cfg;
+          if (!cfg?.contacts.includes(source) || typeof data !== 'string') return send(400, {});
+          const rows = await bridge.extract(source, ext, Buffer.from(data, 'base64'));
+          return send(200, await receive(rows, cfg));
         }
         if (url === '/api/settings') {
           const cfg = { ...defaults, ...JSON.parse(body) };
@@ -319,7 +439,20 @@ function start() {
             typeof cfg.followed !== 'string'
           )
             return send(400, {});
+          if (!cfg.contacts.every((s) => typeof s === 'string' && s.trim())) return send(400, {});
+          if (!cfg.autoWeixin || JSON.stringify(cfg.contacts) !== JSON.stringify(state.cfg?.contacts))
+            delete state.status.reader;
+          const signature = (x) =>
+            JSON.stringify([x?.categories, x?.cities, x?.companies, x?.contacts, x?.keywords, x?.followed]);
+          if (signature(state.cfg) !== signature(cfg)) {
+            state.checkedMessages = [];
+            state.anchors = {};
+          }
           state.cfg = cfg;
+          bridge.keepPending(state, [], cfg);
+          state.anchors = Object.fromEntries(
+            Object.entries(state.anchors || {}).filter(([k]) => cfg.contacts.includes(k)),
+          );
           persist();
           return send(200, { ok: true });
         }
@@ -329,19 +462,13 @@ function start() {
           if (typeof source !== 'string' || !cfg.contacts.includes(source) || typeof text !== 'string')
             return send(400, {});
           const rows = Engine.contactRows(source, text);
-          const candidates = processRows(rows, cfg, new Set());
-          const known = new Set(state.jobs.map((j) => j.id));
-          const added = candidates.filter((j) => !known.has(j.id));
-          state.jobs.unshift(...added);
-          state.status = { ...state.status, layout: Engine.layout(cfg), month: Engine.month() };
-          persist();
-          return send(200, {
-            added: added.length,
-            duplicates: candidates.length - added.length,
-            skipped: rows.length - candidates.length,
-          });
+          return send(200, await receive(rows, cfg));
         }
-        if (url === '/api/collect') return send(200, await run());
+        if (url === '/api/collect') {
+          await run();
+          await readWeixin();
+          return send(200, publicState());
+        }
       }
       send(404, {});
     } catch (e) {
@@ -353,6 +480,8 @@ function start() {
     console.log(`InternCube http://${host}:${port}`);
     tick();
     setInterval(tick, 30000);
+    readWeixin();
+    setInterval(readWeixin, 60000);
   });
 }
 if (require.main === module) start();
