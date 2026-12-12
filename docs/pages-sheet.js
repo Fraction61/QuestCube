@@ -24,18 +24,19 @@ async function parsePagesWorkbook(file) {
   const fields = Object.keys(aliases);
   const lookup = new Map(fields.flatMap(key => aliases[key].map(name => [normalize(name), key])));
   const labeled = /(?:发布日期|发布时间|发布于|公司名称?|岗位名称?|职位名称?|工作地点|实习地点|城市|薪资|投递方式|岗位职责|任职要求)[：:\s]/;
-  const roleSignal = /实习|intern|招聘|分析师|研究员|工程师|产品经理|运营|开发|助理|顾问|实习生/i;
+  const roleSignal = /量化|quant|研究岗|研究实习|实习|intern|招聘|分析师|研究员|工程师|产品经理|运营|开发|助理|顾问|实习生/i;
   function parseCombined(value, extra, mapped = {}) {
     const text = [value, ...extra, mapped.summary, mapped.duties, mapped.skills, mapped.experience, mapped.attendance].filter(Boolean).join('\n');
     const lines = String(value || '').split(/[\r\n]+/).map(x => x.trim()).filter(Boolean);
     const explicit = (name) => text.match(new RegExp('(?:^|[\\n；;])\\s*' + name + '[：:]\\s*([^\\n；;]+)', 'i'))?.[1]?.trim() || '';
-    let company = mapped.company || explicit('公司|机构|企业|单位');
+    let company = mapped.company || explicit('公司|机构|企业|单位') || text.match(/([\u4e00-\u9fffA-Za-z0-9]{2,14}(?:证券|基金|资本|银行|投资|咨询|资管|信托|保险))/)?.[1] || '';
     let role = mapped.role || explicit('实习岗位|招聘岗位|岗位名称|职位名称|岗位|职位');
     if (!company && lines.length) company = lines.find(x => !labeled.test(x) && !roleSignal.test(x) && !/^https?:/i.test(x)) || '';
     if (!role) role = lines.find(x => roleSignal.test(x) && !/岗位要求|任职要求|招聘要求|实习时间/.test(x)) || '';
+    if (role && company && role.includes(company)) role = role.slice(role.indexOf(company) + company.length).replace(/^[\s:：|｜—–-]+/, '').trim() || role;
     if (!role && lines.length > 1) role = lines.find(x => x !== company && !labeled.test(x) && x.length < 100) || '';
-    if (company.includes('｜') || company.includes('|') || company.includes('—')) {
-      const parts = company.split(/\s*[｜|—]\s*/);
+    if (company.includes('｜') || company.includes('|') || company.includes('—') || company.includes(' - ')) {
+      const parts = company.split(/\s*[｜|—–-]\s*/);
       if (parts.length > 1) { company = parts[0]; role ||= parts.slice(1).join(' '); }
     }
     const read = key => mapped[key] || explicit(({city:'工作城市|工作地点|实习地点|地点|城市',field:'细分方向|研究方向|方向',pay:'薪资待遇|实习薪资|薪资|薪酬|日薪|待遇',date:'发布日期|发布时间|信息发布日|日期',application:'投递方式|投递链接|网申链接|申请链接',category:'岗位类别|岗位类型|领域分类|大类'})[key] || '(?!)');
