@@ -229,6 +229,8 @@ function openFace(f) {
   render();
 }
 function goBack() {
+  if (netMotion) return netMotion.back();
+  if (layer === 2) return transitionJob();
   if (layer === 3 && detail === 'apply') return flipApplication(true);
   if (layer > 0) {
     layer--;
@@ -273,6 +275,7 @@ function legend() {
     .join('')}${controls}</aside>`;
 }
 function render() {
+  netMotion?.cancel();
   menu.hidden = true;
   frame();
   stage.className = 'level' + layer;
@@ -527,6 +530,136 @@ function net() {
       .join('')}</div>`,
   );
 }
+// Each panel pivots about the edge it shares with its parent in the flat net.
+const folds = [
+  ['main'],
+  ['attendance', 'center bottom', 'rotateX', 90, 0.32],
+  ['experience', 'right center', 'rotateY', -90, 0.36],
+  ['exam', 'center top', 'rotateX', -90, 0.39],
+  ['skills', 'left center', 'rotateY', 90, 0.32],
+  ['duties', 'left center', 'rotateY', 90, 0.46],
+];
+let netMotion = null;
+function transitionJob(cell) {
+  const opening = Boolean(cell);
+  layer = opening ? 2 : 1;
+  if (!stage.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return render();
+  // Keep both layouts in place until the moving face meets its destination.
+  stage.className = 'level1 unfolding';
+  if (opening) net();
+  else {
+    stage.insertAdjacentHTML('afterbegin', legend());
+    board();
+    cell = $$('.cell[data-id]').find(el => el.dataset.id === selected);
+    if (!cell) return render();
+  }
+  const sheet = $('.net'), grid = $('.board'), aside = $('aside');
+  grid.style.animation = sheet.style.animation = 'none';
+  const front = sheet.querySelector('.main');
+  const start = cell.getBoundingClientRect(), end = front.getBoundingClientRect();
+  const dx = start.left - end.left + (start.width - end.width) / 2;
+  const dy = start.top - end.top + (start.height - end.height) / 2;
+  const side = sheet.getBoundingClientRect().width / 4;
+  if (!side || !end.width || !start.width) return render();
+  cell.style.visibility = 'hidden';
+  grid.inert = aside.inert = sheet.inert = true;
+  const timing = {duration: opening ? 880 : 660, direction: opening ? 'normal' : 'reverse', fill: 'both'};
+  const animations = [];
+  function play(el, keys) {
+    const motion = el.animate(keys, timing);
+    animations.push(motion);
+    return motion;
+  }
+  const ease = 'cubic-bezier(.28,.72,.24,1)';
+  const lift = 'cubic-bezier(.32,.12,.2,1)';
+  const scale = start.width / end.width;
+  // Match the grid's type size and line positions before lifting the front face.
+  [...front.children].forEach((line, i) => {
+    const source = cell.children[i];
+    const a = source.getBoundingClientRect(), b = line.getBoundingClientRect();
+    const y = (a.top + a.height / 2 - start.top) / scale - (b.top + b.height / 2 - end.top);
+    const size = parseFloat(getComputedStyle(source).fontSize) / parseFloat(getComputedStyle(line).fontSize) / scale;
+    play(line, [
+      {transform: `translateY(${y}px) scale(${size})`, easing: lift},
+      {transform: 'none', offset: .34},
+    ]);
+  });
+  const pose = (x, y, scale, pitch, yaw) =>
+    `translate3d(${x}px,${y}px,0) perspective(1150px) scale3d(${scale},${scale},${scale}) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+  // The front panel is half a square left of the net's centre. Centre the entire tilted cube first.
+  const flight = play(sheet, [
+    {transform: pose(dx, dy, scale, 0, 0), easing: lift},
+    {transform: pose(side * .22, side * .17, 1.12, -24, -35), offset: .34, easing: 'cubic-bezier(.4,0,.18,1)'},
+    {transform: pose(0, 0, 1, 0, 0), offset: .78},
+  ]);
+  for (const el of [grid, aside]) play(el, [{opacity: 1}, {opacity: 0, offset: .25}, {opacity: 0}]);
+  const shadow = document.createElement('div');
+  shadow.className = 'foldShadow';
+  shadow.style.width = `${1.75 * side}px`;
+  shadow.style.top = `calc(50% + ${side * .66}px)`;
+  stage.append(shadow);
+  play(shadow, [{opacity: 0}, {opacity: 1, offset: .31}, {opacity: 0, offset: .7}, {opacity: 0}]);
+  const pieces = [...sheet.children];
+  const panels = {};
+  for (const [name, origin, axis, degrees, delay] of folds) {
+    const panel = panels[name] = document.createElement('div');
+    panel.className = 'foldPanel';
+    const piece = sheet.querySelector('.' + name);
+    // The back is hinged to the right wall, so it follows that wall's rotation as well as its own.
+    if (name === 'duties') panels.skills.append(panel);
+    else {
+      panel.style.gridArea = name;
+      sheet.append(panel);
+    }
+    panel.append(piece);
+    if (!axis) continue;
+    panel.style.transformOrigin = origin;
+    const folded = `${axis}(${degrees}deg)`;
+    play(panel, [
+      {transform: folded}, {transform: folded, offset: delay, easing: ease},
+      {transform: `${axis}(0deg)`, offset: name === 'duties' ? 1 : .93},
+    ]);
+    const light = name === 'attendance' ? 1.09 : name === 'skills' ? .81 : .72;
+    play(piece, [
+      {filter: `brightness(${light})`},
+      {filter: `brightness(${light})`, offset: delay},
+      {filter: 'brightness(1)', offset: .94},
+    ]);
+  }
+  function cancel() {
+    flight.onfinish = null;
+    for (const motion of animations) motion.cancel();
+    netMotion = null;
+  }
+  function finish() {
+    cancel();
+    shadow.remove();
+    stage.className = 'level' + layer;
+    if (layer === 2) {
+      grid.remove();
+      aside.remove();
+      sheet.replaceChildren(...pieces);
+      sheet.inert = false;
+    } else {
+      sheet.remove();
+      cell.style.visibility = '';
+      grid.inert = aside.inert = false;
+      cell.focus({preventScroll: true});
+    }
+    frame();
+  }
+  netMotion = {
+    cancel,
+    finish,
+    back() {
+      if (layer !== 2) return;
+      layer = 1;
+      for (const motion of animations) motion.updatePlaybackRate(-1);
+    },
+  };
+  flight.onfinish = finish;
+}
+window.addEventListener('resize', () => netMotion?.finish());
 function contactLink({kind, value}, card = false) {
   const mail = kind === 'email';
   const attrs = mail ? `href="mailto:${esc(value)}"` : `href="${esc(value)}" target="_blank" rel="noopener noreferrer"`;
@@ -1049,6 +1182,7 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('click', (e) => {
   if (Date.now() < blockClick) return;
+  if (netMotion && e.target === stage) return;
   const b = e.target.closest('button');
   menu.hidden = true;
   if (!b) {
@@ -1068,8 +1202,7 @@ document.addEventListener('click', (e) => {
   else if (f != null) openFace(+f);
   else if (id) {
     selected = id;
-    layer = 2;
-    render();
+    transitionJob(b);
   } else if (empty != null) importer();
   else if (k) {
     detail = k;
@@ -1089,7 +1222,7 @@ document.addEventListener('click', (e) => {
   } else if (r) review(job(r));
 });
 document.addEventListener('dblclick', (e) => {
-  if (!dialog.open && !e.target.closest('button,header,footer,aside,.board,article,#menu')) library();
+  if (!netMotion && !dialog.open && !e.target.closest('button,header,footer,aside,.board,article,#menu')) library();
 });
 document.addEventListener('keydown', (e) => {
   if (dialog.open || e.isComposing) return;
