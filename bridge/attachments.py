@@ -28,6 +28,7 @@ COLUMNS = {
     'exam': '面试 笔试 考核方式 面试流程 招聘流程 笔试面试 exam',
     'date': '日期 信息发布日 招聘发布日期 发布日期时间 发布日 发布时间 发布日期 信息日期 岗位发布日期 date published',
     'apply': '投递链接 网申地址 网申链接 报名链接 职位链接 岗位链接 投递地址 申请链接 申请地址 投递方式 招聘链接 详情链接 原文链接 链接 url',
+    'email': '投递邮箱 简历投递邮箱 简历邮箱 招聘邮箱 邮箱 email e-mail',
 }
 HEADER = {x: k for k, values in COLUMNS.items() for x in values.split()}
 
@@ -74,9 +75,15 @@ def records(rows, name, epoch, links=None, styled=False):
         combined = 'combined' in keys
         row_links = links.get(index, {}) if links else {}
         for col, (heading, key, value) in enumerate(zip_longest(headings, keys, values)):
-            if key == 'apply' and col in row_links:
-                row.setdefault('url', row_links[col])
             val = display(value, key, epoch)
+            if key in ('apply', 'email') and col in row_links:
+                target = row_links[col]
+                if target.lower().startswith('mailto:'):
+                    target = target[7:].split('?')[0]
+                else:
+                    row.setdefault('url', target)
+                if target not in val:
+                    val = (val + '\n' + target).strip()
             if combined and not heading and val:
                 extras.append(val)
             if not val or not heading:
@@ -85,7 +92,7 @@ def records(rows, name, epoch, links=None, styled=False):
                 if key not in row or heading != '日期':
                     row[key] = val
             elif key == 'apply':
-                row['application'] = val
+                row['application'] = (row.get('application', '') + '\n' + val).strip()
                 if re.match('^https?://', val, re.I):
                     row.setdefault('url', val)
             elif key:
@@ -95,8 +102,12 @@ def records(rows, name, epoch, links=None, styled=False):
             details.append(heading + '：' + display(value, key, epoch))
         if not row.get('company') and not row.get('role') and not row.get('combined'):
             continue
-        if len(row_links) == 1:
-            row.setdefault('url', next(iter(row_links.values())))
+        if len(row_links) == 1 and not (row.get('application') or row.get('email')):
+            target = next(iter(row_links.values()))
+            if target.lower().startswith('mailto:'):
+                row['email'] = target[7:].split('?')[0]
+            else:
+                row.setdefault('url', target)
         if row.get('category'):
             row['types'] = re.split(r'[,，、；;/\n]+', row.pop('category'))
         row.update(text='\n'.join(details), sheet=name, line=index)
@@ -125,7 +136,7 @@ def xlsx_links(archive, sheet_path):
     if rels not in archive.namelist():
         return {}
     targets = {el.get('Id'): el.get('Target') for el in ElementTree.fromstring(archive.read(rels))
-               if el.get('Type', '').endswith('/hyperlink') and re.match('^https?://', el.get('Target', ''), re.I)}
+               if el.get('Type', '').endswith('/hyperlink') and re.match('^(https?://|mailto:)', el.get('Target', ''), re.I)}
     links = {}
     if targets:
         with archive.open(sheet_path) as stream:
@@ -167,7 +178,7 @@ def spreadsheet(blob, ext):
                     continue
                 links = {}
                 for (r, c), h in sheet.hyperlink_map.items():
-                    if c < 100 and re.match('^https?://', h.url_or_path or '', re.I):
+                    if c < 100 and re.match('^(https?://|mailto:)', h.url_or_path or '', re.I):
                         links.setdefault(r+1, {})[c] = h.url_or_path
                 values = ([xlrd.xldate_as_datetime(c.value, book.datemode) if c.ctype == xlrd.XL_CELL_DATE else c.value
                            for c in sheet.row(i)] for i in range(sheet.nrows))

@@ -28,6 +28,9 @@ const paths = {
   back: 'M10 5l-7 7 7 7M4 12h17',
   check: 'm4 12 5 5L20 6',
   pen: 'm4 16 12-12q2-2 4 0t0 4L8 20l-6 2Z M14 6l4 4',
+  flip: 'M3 10V5l6-2v18l-6-2v-4M15 3l6 2v5m0 5v4l-6 2M5 13h14m-3-3 3 3-3 3',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  external: 'M9 5H4v15h15v-5M12 12l9-9m-7 0h7v7',
   copy: 'M8 8h13v13H8zm8-4V3H3v13h1',
   cut: 'M10 7a4 4 0 1 0-8 0 4 4 0 1 0 8 0m0 10a4 4 0 1 0-8 0 4 4 0 1 0 8 0M9 9l12 12M9 15 21 3',
   paste: 'M8 5H4v16h16V5h-4M8 3h8v5H8z',
@@ -226,6 +229,7 @@ function openFace(f) {
   render();
 }
 function goBack() {
+  if (layer === 3 && detail === 'apply') return flipApplication(true);
   if (layer > 0) {
     layer--;
     render();
@@ -248,7 +252,7 @@ function frame() {
             ['mouse', '右键管理格子'],
           ]
         : [
-            ['pointer', layer === 2 ? '单击格子放大' : '滚动阅读详情'],
+            ['pointer', layer === 2 ? '单击格子放大' : detail === 'apply' ? '长按地址复制' : '滚动阅读详情'],
             ['back', '单击空白处返回'],
           ];
   $('#bottom').innerHTML =
@@ -276,8 +280,10 @@ function render() {
     (layer < 2 ? legend() : '') + (layer ? button('back', '返回上一级', 'back', 'round goBack') : '');
   if (!layer) overview();
   else if (layer === 1) board();
-  else if (layer === 2) net();
-  else expanded();
+  else if (layer === 2 || detail === 'apply') {
+    net();
+    if (layer === 3) showApplication();
+  } else expanded();
 }
 const rotations = [
   'rotateY(0deg)',
@@ -502,7 +508,7 @@ function net() {
       .map((k) => {
         const list = ['skills', 'duties'].includes(k),
           wm = { experience: '!', attendance: '¥', exam: icon('pen', 112) };
-        return `<button class="piece ${k}" data-detail="${k}">${
+        const content =
           k === 'main'
             ? label(j)
             : `<b class="water">${wm[k] || ''}</b><strong>${fields[k]}</strong><div>${parts(j[k])
@@ -511,20 +517,144 @@ function net() {
                   (t) =>
                     `<p>${list ? '• ' : ''}${esc(list && t.length > 11 ? t.slice(0, 10) + '…' : t)}</p>`,
                 )
-                .join('')}</div>`
-        }${list ? icon('expand', 14) : ''}</button>`;
+                .join('')}</div>`;
+        if (k === 'exam') return `<div class="piece exam">
+          <button class="examBody" data-detail="exam">${content}</button>
+          <button class="examApply" data-detail="apply" title="翻面查看投递方式">${icon('flip', 16)}投递方式</button>
+        </div>`;
+        return `<button class="piece ${k}" data-detail="${k}">${content}${list ? icon('expand', 14) : ''}</button>`;
       })
       .join('')}</div>`,
   );
 }
+function contactLink({kind, value}, card = false) {
+  const mail = kind === 'email';
+  const attrs = mail ? `href="mailto:${esc(value)}"` : `href="${esc(value)}" target="_blank" rel="noopener noreferrer"`;
+  const label = card ? `${icon(mail ? 'mail' : 'external', 21)}<span><b>${mail ? '投递邮箱' : '投递链接'}</b>${esc(value)}</span>`
+    : mail ? esc(value) : '打开岗位链接';
+  return `<a ${attrs} data-address="${esc(value)}" draggable="false">${label}</a>`;
+}
 function applicationInfo(j) {
-  const actions = [];
-  if (/^https?:\/\//i.test(j.url)) actions.push(`<a href="${esc(j.url)}" target="_blank" rel="noopener noreferrer">打开岗位链接</a>`);
-  if (/^[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}$/i.test(j.email)) actions.push(`<a href="mailto:${esc(j.email)}">${esc(j.email)}</a>`);
+  const actions = Engine.applicationContacts(j).map(item => contactLink(item));
   return `<p>${j.date ? `${esc(j.dateSource || '发布日期')} ${esc(j.date)}<br>` : ''}${esc(j.source)}</p>` +
     (j.highlight ? `<mark>${esc(j.highlight)}</mark>` : '') +
     (actions.length ? `<p class="applyLinks">${actions.join('<br>')}</p>` : '') +
     (j.application && j.application !== j.url && j.application !== j.email ? `<p>${esc(j.application)}</p>` : '');
+}
+function showApplication() {
+  const j = job(selected), contacts = Engine.applicationContacts(j);
+  const note = String(j.application || '').trim();
+  const instructions = note && note !== contacts.map(c => c.value).join('\n');
+  const links = contacts.map(item => `<div class="addressRow">${contactLink(item, true)}
+    <button class="plain copyAddress" title="复制地址" aria-label="复制${item.kind === 'email' ? '投递邮箱' : '投递链接'}">${icon('copy', 17)}</button></div>`).join('');
+  const net = $('.net');
+  net.style.animation = 'none';
+  net.inert = true;
+  stage.insertAdjacentHTML('beforeend', `<div class="applicationCard" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')}">
+    <article class="expanded applicationBack" aria-labelledby="applyTitle" tabindex="-1">
+      ${button('back', '翻回招聘流程', 'close', 'plain')}
+      <div class="addressContent">
+        <small>${esc(j.company)} · ${esc(j.title || j.field)}</small>
+        <h2 id="applyTitle">投递方式</h2>
+        ${links || '<p>该岗位未提供投递链接或邮箱。</p>'}
+        ${contacts.length ? '<div class="addressHint">轻点打开，长按复制</div>' : ''}
+        ${j.demo ? '<div class="addressHint">示例地址，仅供体验，请勿投递</div>' : ''}
+        ${instructions ? `<details ${contacts.length ? '' : 'open'}><summary>投递说明</summary><p>${esc(note)}</p></details>` : ''}
+      </div>
+    </article></div>`);
+  const front = net.querySelector('.exam').cloneNode(true);
+  front.classList.add('applicationFront');
+  front.inert = true;
+  $('.applicationCard').prepend(front);
+  bindAddresses();
+  flipApplication(false);
+}
+function flipApplication(closing) {
+  const card = $('.applicationCard'), net = $('.net');
+  if (card.classList.contains('closing')) return;
+  const source = net.querySelector('.exam').getBoundingClientRect();
+  const size = card.offsetWidth, scale = source.width / size;
+  const x = source.left + source.width / 2 - stage.clientWidth / 2;
+  const y = source.top + source.height / 2 - stage.clientHeight / 2;
+  // Fit an exact copy of the small front to the back, then move both as one 3D tile.
+  const front = card.querySelector('.applicationFront');
+  front.style.width = front.style.height = `${source.width}px`;
+  front.style.transform = `scale(${1 / scale})`;
+  card.classList.toggle('closing', closing);
+  net.classList.toggle('away', !closing);
+  const finish = () => {
+    if (!card.isConnected) return;
+    if (closing) {
+      layer = 2;
+      stage.className = 'level2';
+      card.remove();
+      net.inert = false;
+      frame();
+      net.querySelector('.examApply').focus({preventScroll: true});
+    } else card.querySelector('article').focus({preventScroll: true});
+  };
+  if (!card.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return finish();
+  const opening = card.getAnimations()[0];
+  if (closing && opening?.playState === 'running') {
+    opening.onfinish = finish;
+    opening.reverse();
+    return;
+  }
+  const motion = card.animate([
+    {transform: `translate(${x}px, ${y}px) perspective(1300px) scale(${scale}) rotateY(0deg)`},
+    {transform: 'translate(0px, 0px) perspective(1300px) scale(1) rotateY(180deg)'},
+  ], {duration: closing ? 430 : 570, direction: closing ? 'reverse' : 'normal', fill: 'both', easing: 'cubic-bezier(.36,.09,.22,1)'});
+  motion.onfinish = finish;
+}
+async function copyAddress(value) {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const field = document.createElement('textarea');
+    field.value = value;
+    field.readOnly = true;
+    field.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    const focus = document.activeElement;
+    document.body.append(field);
+    field.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch {} finally {
+      field.remove();
+      focus?.focus({preventScroll: true});
+    }
+    if (!copied) return window.prompt('浏览器未允许自动复制，请手动复制地址', value);
+  }
+  notify('已复制到剪贴板');
+}
+function bindAddresses() {
+  for (const link of $$('a[data-address]')) {
+    const copy = () => copyAddress(link.dataset.address);
+    const button = link.parentElement.querySelector('.copyAddress');
+    if (button) button.onclick = copy;
+    let hold, suppressClick = false;
+    link.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      suppressClick = false;
+      link.setPointerCapture(e.pointerId);
+      hold = setTimeout(() => {
+        if (!link.isConnected || link.closest('.closing') || !document.hasFocus()) return;
+        suppressClick = true;
+        copy();
+      }, 550);
+      link.onpointermove = move => {
+        if (move.pointerId === e.pointerId && Math.hypot(move.clientX - e.clientX, move.clientY - e.clientY) > 10) {
+          suppressClick = true;
+          clearTimeout(hold);
+        }
+      };
+    };
+    link.onlostpointercapture = link.onpointercancel = link.onpointerup = () => {
+      clearTimeout(hold);
+      link.onpointermove = null;
+    };
+    link.oncontextmenu = e => { if (e.pointerType === 'touch' || suppressClick) e.preventDefault(); };
+    link.onclick = e => { if (suppressClick && e.detail) e.preventDefault(); };
+  }
 }
 function expanded() {
   const j = job(selected);
@@ -538,6 +668,7 @@ function expanded() {
             .join('')}</ul>`
     }</article>`,
   );
+  if (detail === 'main') bindAddresses();
 }
 function modal(title, body, extra = '', cls = '') {
   dialog.className = cls;
@@ -665,7 +796,7 @@ function paste() {
 function help() {
   modal(
     '使用帮助',
-    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
   );
 }
 const checks = (a, checked, cls) =>
@@ -943,7 +1074,11 @@ document.addEventListener('click', (e) => {
   else if (k) {
     detail = k;
     layer = 3;
-    render();
+    if (k === 'apply') {
+      stage.className = 'level3';
+      frame();
+      showApplication();
+    } else render();
   } else if (p != null) change(() => (current().colors[context.f] = +p));
   else if (load) {
     db.active = load;

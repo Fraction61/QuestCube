@@ -19,6 +19,7 @@ async function parsePagesWorkbook(file) {
     exam: ['面试', '笔试', '考核方式', '面试流程', '招聘流程', '笔试面试', 'exam'],
     date: ['日期', '信息发布日', '招聘发布日期', '发布日期时间', '发布日', '发布时间', '发布日期', '信息日期', '岗位发布日期', 'date', 'published'],
     application: ['投递链接', '网申地址', '网申链接', '报名链接', '职位链接', '岗位链接', '投递地址', '申请链接', '申请地址', '投递方式', '招聘链接', '详情链接', '原文链接', '链接', 'url'],
+    email: ['投递邮箱', '简历投递邮箱', '简历邮箱', '招聘邮箱', '邮箱', 'email', 'e-mail'],
   };
   const normalize = value => String(value ?? '').replace(/[（(【].*?[】)）]|[\s:：*]/g, '').toLowerCase();
   const fields = Object.keys(aliases);
@@ -28,7 +29,7 @@ async function parsePagesWorkbook(file) {
   function parseCombined(value, extra, mapped = {}) {
     const text = [value, ...extra, mapped.summary, mapped.duties, mapped.skills, mapped.experience, mapped.attendance].filter(Boolean).join('\n');
     const lines = String(value || '').split(/[\r\n]+/).map(x => x.trim()).filter(Boolean);
-    const explicit = (name) => text.match(new RegExp('(?:^|[\\n；;])\\s*' + name + '[：:]\\s*([^\\n；;]+)', 'i'))?.[1]?.trim() || '';
+    const explicit = (name) => text.match(new RegExp('(?:^|[\\n；;])\\s*(?:' + name + ')[：:]\\s*([^\\n；;]+)', 'i'))?.[1]?.trim() || '';
     let company = mapped.company || explicit('公司|机构|企业|单位') || text.match(/([\u4e00-\u9fffA-Za-z0-9]{2,14}(?:证券|基金|资本|银行|投资|咨询|资管|信托|保险))/)?.[1] || '';
     let role = mapped.role || explicit('实习岗位|招聘岗位|岗位名称|职位名称|岗位|职位');
     if (!company && lines.length) company = lines.find(x => !labeled.test(x) && !roleSignal.test(x) && !/^https?:/i.test(x)) || '';
@@ -40,8 +41,10 @@ async function parsePagesWorkbook(file) {
       if (parts.length > 1) { company = parts[0]; role ||= parts.slice(1).join(' '); }
     }
     const read = key => mapped[key] || explicit(({city:'工作城市|工作地点|实习地点|地点|城市',field:'细分方向|研究方向|方向',pay:'薪资待遇|实习薪资|薪资|薪酬|日薪|待遇',date:'发布日期|发布时间|信息发布日|日期',application:'投递方式|投递链接|网申链接|申请链接',category:'岗位类别|岗位类型|领域分类|大类'})[key] || '(?!)');
-    const url = mapped.url || text.match(/https?:\/\/[^\s<>"'，。；、]+/i)?.[0] || '';
-    const out = { ...mapped, company: company || '公司待确认', role: role || lines[0] || '实习岗位待确认', city: read('city'), field: read('field'), pay: read('pay'), date: read('date'), application: read('application'), url, text, roleContext: [role, mapped.duties].filter(Boolean).join('\n') };
+    const out = { ...mapped, company: company || '公司待确认', role: role || lines[0] || '实习岗位待确认', city: read('city'), field: read('field'), pay: read('pay'), date: read('date'), application: mapped.application, text, roleContext: [role, mapped.duties].filter(Boolean).join('\n') };
+    const contacts = Engine.applicationContacts(out);
+    out.url = contacts.find(item => item.kind === 'url')?.value;
+    if (!out.application && !out.email) out.application = contacts.map(item => item.value).join('\n') || read('application');
     if (read('category')) out.types = read('category').split(/[,，、；;/\n]+/).filter(Boolean);
     for (const key of ['summary','category','url']) if (key === 'summary' || !out[key]) delete out[key];
     return out;
@@ -50,13 +53,33 @@ async function parsePagesWorkbook(file) {
   for (const sheet of book.Workbook.Sheets || []) {
     if (sheet.Hidden) continue;
     const ws = book.Sheets[sheet.name];
-    const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: false });
-    // SheetJS leaves merged cells empty; expand their displayed value across the merged range.
+    if (!ws['!ref']) continue;
+    const range = XLSX.utils.decode_range(ws['!ref']);
+    // Keep physical row numbers aligned with merged ranges and hyperlink targets.
+    const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false, blankrows: true });
+    const targets = new Map();
+    for (const [ref, cell] of Object.entries(ws)) {
+      const target = cell.l?.Target;
+      if (/^(https?:\/\/|mailto:)/i.test(target)) targets.set(ref, target);
+    }
+    const address = (r, c) => XLSX.utils.encode_cell({r: r + range.s.r, c: c + range.s.c});
     for (const merge of ws['!merges'] || []) {
-      const value = matrix[merge.s.r]?.[merge.s.c] ?? '';
-      for (let r = merge.s.r; r <= merge.e.r; r++) for (let c = merge.s.c; c <= merge.e.c; c++) {
-        matrix[r] ||= []; if (matrix[r][c] === '') matrix[r][c] = value;
+      const col = merge.s.c - range.s.c, start = merge.s.r - range.s.r;
+      const value = matrix[start]?.[col], target = targets.get(address(start, col));
+      // Only carry a shared value down to another populated row, never duplicate the whole block.
+      for (let r = start + 1; r <= Math.min(matrix.length - 1, merge.e.r - range.s.r); r++) {
+        if (!matrix[r].some(v => String(v).trim())) continue;
+        if (value && !matrix[r][col]) matrix[r][col] = value;
+        if (target) targets.set(address(r, col), target);
       }
+    }
+    function withLinks(cells, index, headers = []) {
+      return cells.map((v, col) => {
+        const target = targets.get(address(index, col));
+        if (!target || (headers[col] && !['application','email'].includes(headers[col]))) return v;
+        const link = target.replace(/^mailto:([^?]+).*$/i, '$1');
+        return String(v).includes(link) ? v : [v, link].filter(Boolean).join('\n');
+      });
     }
     const headerIndex = matrix.findIndex(row => {
       const found = [...new Set(row.map(v => lookup.get(normalize(v))).filter(Boolean))];
@@ -68,23 +91,34 @@ async function parsePagesWorkbook(file) {
       headers = matrix[headerIndex].map(v => lookup.get(normalize(v)) || null);
       columns = matrix[headerIndex].filter(v => lookup.has(normalize(v))).map(String);
       for (let i = headerIndex + 1; i < matrix.length && rows.length < 10000; i++) {
-        const cells = matrix[i]; if (!cells.some(v => String(v).trim())) continue;
+        const cells = withLinks(matrix[i], i, headers); if (!cells.some(v => String(v).trim())) continue;
         const mapped = {};
         headers.forEach((key, col) => { const value=String(cells[col] ?? '').trim(); if (key && value) mapped[key]=mapped[key] ? mapped[key]+'\n'+value : value; });
         const extras = cells.filter((v,col) => !headers[col] && String(v).trim()).map(String);
-        const row = mapped.combined ? parseCombined(mapped.combined, extras, mapped) : parseCombined('', extras, mapped);
+        const row = parseCombined(mapped.combined || '', extras, mapped);
         if (!row.company || !row.role || row.role === '实习岗位待确认') continue;
-        row.sheet=sheet.name; row.line=i+1; rows.push(row);
+        row.sheet=sheet.name; row.line=i+range.s.r+1;
+        // A merged block may describe several roles with one shared application cell.
+        const full = extras.join('\n');
+        const employer = mapped.combined?.split(/[\r\n]/)[0].trim();
+        const titles = employer ? [...full.matchAll(/^\s*([^\n]+?)\s*[-—｜|]\s*([^\n]{1,75}(?:实习生|实习岗|研究员|分析师)[^\n]{0,28})$/gm)]
+          .filter(match => match[1].trim() === employer) : [];
+        if (titles.length < 2) rows.push(row);
+        else titles.forEach((match, index) => {
+          const body = full.slice(match.index, titles[index + 1]?.index).trim();
+          const role = match[2].trim();
+          rows.push({...parseCombined(employer, [body], {...mapped, company: employer, role}), sheet: row.sheet, line: row.line});
+        });
       }
     } else {
       // Headerless sheets are read as content: infer postings from job-like rows instead of rejecting the sheet.
       for (let i=0; i<matrix.length && rows.length<10000; i++) {
-        const cells=matrix[i].map(v=>String(v??'').trim()).filter(Boolean);
+        const cells=withLinks(matrix[i], i).map(v=>String(v??'').trim()).filter(Boolean);
         if (!cells.length) continue;
         const combined=cells.join('\n');
         if (!roleSignal.test(combined) || /表头|招聘汇总|实习汇总表|发布日期说明/.test(combined)) continue;
         const row=parseCombined(combined,[]);
-        row.sheet=sheet.name; row.line=i+1; rows.push(row);
+        row.sheet=sheet.name; row.line=i+range.s.r+1; rows.push(row);
       }
     }
     sheets.push({name:sheet.name,columns,rows,blocks:rows.length,digestDate:''});

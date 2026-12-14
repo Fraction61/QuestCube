@@ -113,7 +113,7 @@ def unfold(raw, extra, highlighted, date_hint):
     full = '\n'.join(extra)
     links = URL.findall(application)
     email = EMAIL.search(application)
-    if not links and not raw.get('url') and URL.fullmatch(full):
+    if not links and not email and not raw.get('url') and URL.fullmatch(full):
         links = [full]
     if links and (not raw.get('url') or raw.get('url') == application):
         raw['url'] = links[0].rstrip('.;,')

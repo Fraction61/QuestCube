@@ -5,6 +5,45 @@ const { size, snap, parse } = Engine;
 const { preview, destinations, layout } = Engine;
 const { collectionWindow, dateOnly } = Engine;
 const range = collectionWindow(new Date(2026, 11, 12));
+test('application contacts work for earlier imports, merged instructions and pasted posts', () => {
+  const url = 'https://example.org/apply?role=quant&source=campus';
+  const email = 'hr+intern@example.org';
+  const both = [{kind:'url', value:url}, {kind:'email', value:email}];
+  for (const engine of [Engine, require('../docs/engine.js')]) {
+    const contacts = engine.applicationContacts;
+    assert.deepEqual(contacts({url, email}), both);
+    assert.deepEqual(contacts({application:`网申：${url}，或发至${email}（备注学校）`, url, email}), both);
+    assert.deepEqual(contacts(engine.parse({text:`投递链接：${url}。\n邮箱：${email}`})), both);
+    assert.deepEqual(contacts({application:`发至${email}`, kind:'excel', text:`其他内容\n${url}`, url}), both.slice(1));
+    assert.deepEqual(contacts({application:'公众号内投递', url:'javascript:alert(1)'}), []);
+    assert.deepEqual(contacts({application:'邮件投递：mailto:intern@example.org?subject=resume'}),
+      [{kind:'email',value:'intern@example.org'}]);
+    assert.deepEqual(contacts({}), []);
+  }
+});
+
+test('Pages keeps physical rows aligned for merged applications and embedded mail links', async () => {
+  const vm = require('node:vm'), fs = require('node:fs');
+  const matrix = [['公司','岗位','投递链接'],[],['甲公司','量化实习','申请入口'],[],['乙公司','行研实习','发简历']];
+  const sheet = {'!ref':'B3:D7', '!merges':[{s:{r:4,c:3},e:{r:5,c:3}}],
+    D5:{l:{Target:'https://example.org/apply'}}, D7:{l:{Target:'mailto:hr@example.org?subject=CV'}}};
+  const XLSX = {
+    read: () => ({Workbook:{Sheets:[{name:'实习'}]}, Sheets:{实习:sheet}}),
+    utils: {
+      decode_range: () => ({s:{r:2,c:1}}), encode_cell: ({r,c}) => String.fromCharCode(65+c)+(r+1),
+      sheet_to_json: (ws, options) => options.blankrows ? matrix : matrix.filter(row => row.length),
+    },
+  };
+  const context = vm.createContext({window:{XLSX}, XLSX, Engine});
+  vm.runInContext(fs.readFileSync(require.resolve('../docs/pages-sheet.js'), 'utf8'), context);
+  const {sheets} = await context.parsePagesWorkbook({arrayBuffer: () => new ArrayBuffer(0)});
+  const rows = Array.from(sheets[0].rows);
+  assert.deepEqual(rows.map(r => r.line), [5,7]);
+  assert.deepEqual(rows.map(r => Engine.applicationContacts(Engine.parse(r))), [
+    [{kind:'url', value:'https://example.org/apply'}], [{kind:'email', value:'hr@example.org'}],
+  ]);
+});
+
 test('square limits and exact half-column release', () => {
   assert.deepEqual(
     [0, 1, 3, 4, 5, 9, 10, 16, 17, 25, 26, 50].map(size),

@@ -436,7 +436,7 @@ textarea::placeholder {
   line-height: 1.45;
 }
 .cell:hover:not(:disabled),
-.piece:hover:not(:disabled) {
+button.piece:hover:not(:disabled) {
   box-shadow: inset 0 0 0 3px #ffffff70;
   color: #fff;
   filter: brightness(1.05);
@@ -529,6 +529,7 @@ textarea::placeholder {
   grid-template-rows: repeat(3, var(--p));
   animation: appear 0.3s;
   pointer-events: none;
+  transition: opacity 0.28s ease;
 }
 .piece {
   pointer-events: auto;
@@ -546,11 +547,13 @@ textarea::placeholder {
   grid-area: main;
   gap: 4px;
 }
-.piece > strong {
+.piece > strong,
+.examBody > strong {
   font-size: 16px;
   position: relative;
 }
-.piece > div {
+.piece > div,
+.examBody > div {
   position: relative;
   max-width: 100%;
   overflow: hidden;
@@ -581,8 +584,152 @@ textarea::placeholder {
 .attendance {
   grid-area: attendance;
 }
-.exam {
+.piece.exam {
   grid-area: exam;
+  display: grid;
+  grid-template-rows: 75% 25%;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+}
+.exam > button {
+  position: relative;
+  overflow: hidden;
+  color: inherit;
+  outline-offset: -3px;
+}
+.examBody {
+  flex-direction: column;
+  gap: clamp(2px, 1vh, 9px);
+  padding: 5%;
+}
+.examApply {
+  gap: 6px;
+  background: #ffffff30;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.examApply::before {
+  content: '';
+  position: absolute;
+  inset: 0 7% auto;
+  border-top: 1.5px dashed currentColor;
+  opacity: 0.52;
+}
+.exam > button:hover {
+  color: inherit;
+  background: #ffffff67;
+}
+.net[inert] .exam {
+  visibility: hidden;
+}
+.net.away {
+  opacity: 0;
+}
+.applicationCard {
+  position: absolute;
+  width: min(91vw, 72dvh, 500px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  transform-style: preserve-3d;
+  transform: rotateY(180deg);
+  z-index: 2;
+}
+.applicationCard.closing {
+  pointer-events: none;
+}
+.piece.applicationFront,
+.expanded.applicationBack {
+  position: absolute;
+  grid-area: auto;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  margin: 0;
+  box-shadow: 0 20px 60px #34486525, inset 0 1px 1px #fffa;
+}
+.piece.applicationFront {
+  pointer-events: none;
+}
+.expanded.applicationBack {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(23px, 5vmin, 44px) clamp(18px, 4.5vmin, 36px);
+  transform: rotateY(180deg);
+  animation: none;
+  line-height: 1.5;
+  outline: none;
+  overscroll-behavior: contain;
+  background: linear-gradient(145deg, #ffffff40, transparent 72%), var(--light);
+}
+.addressContent {
+  margin: auto 0;
+  font-size: 15px;
+}
+.addressContent small {
+  display: block;
+  max-width: calc(100% - 32px);
+  font-size: 13px;
+  opacity: 0.8;
+}
+.applicationBack h2 {
+  margin: 6px 0 18px;
+  font-size: clamp(22px, 4vmin, 28px);
+}
+.addressRow {
+  display: flex;
+  align-items: center;
+  background: #ffffffab;
+  border-radius: 14px;
+  margin: 10px 0;
+}
+a[data-address] {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y pinch-zoom;
+}
+.addressRow a {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+  padding: 14px 6px 14px 16px;
+  text-decoration: none;
+  border-radius: 14px;
+}
+.addressRow a:hover,
+.addressRow a:active {
+  background: #fffa;
+}
+.addressRow a svg {
+  flex: none;
+}
+.addressRow b {
+  display: block;
+  font-size: 12px;
+  margin-bottom: 3px;
+  opacity: 0.75;
+}
+.addressRow .copyAddress {
+  position: static;
+  margin-right: 4px;
+  color: inherit;
+}
+.addressHint, .addressContent details {
+  font-size: 13px;
+  margin-top: 12px;
+}
+.addressHint {
+  text-align: center;
+  opacity: 0.75;
+}
+.addressContent summary {
+  cursor: pointer;
 }
 .skills {
   grid-area: skills;
@@ -1180,6 +1327,16 @@ input[type='checkbox'] {
   .piece.main strong {
     font-size: 13px;
   }
+  .examBody {
+    gap: 1px;
+  }
+  .examApply {
+    font-size: 11px;
+    gap: 3px;
+  }
+  .examApply svg {
+    width: 13px;
+  }
   .piece p,
   .piece.main em,
   .piece.main span {
@@ -1232,6 +1389,13 @@ input[type='checkbox'] {
   }
 }
 @media (max-height: 630px) {
+  .examApply {
+    font-size: 11px;
+    gap: 3px;
+  }
+  .examBody {
+    gap: 0;
+  }
   .level0 aside {
     display: none;
   }
@@ -1287,6 +1451,21 @@ input[type='checkbox'] {
   .brandline .date,
   .topactions .demo {
     display: none;
+  }
+}
+@media (max-width: 360px), (max-height: 460px) {
+  .addressRow a {
+    font-size: 13px;
+    gap: 8px;
+    padding: 9px 3px 9px 12px;
+  }
+  .applicationBack h2 {
+    font-size: 20px;
+    margin: 5px 0 10px;
+  }
+  .addressHint {
+    margin-top: 6px;
+    font-size: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

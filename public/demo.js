@@ -34,6 +34,8 @@ function samples() {
       result.push({
         id: `s${t}-${i}`,
         demo: true,
+        url: `https://example.org/?job=${t}-${i}`,
+        email: 'intern@example.org',
         company,
         types,
         field,

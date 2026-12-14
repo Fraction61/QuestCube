@@ -120,6 +120,31 @@
     if (tags.length > 1) tags.push(categories[5]);
     return tags.map((t) => names.indexOf(t));
   }
+  // Resolve on display so saved posts and pasted text work without a migration.
+  function applicationContacts(job) {
+    const contacts = new Map();
+    function collect(text) {
+      const pattern = /https?:\/\/[^\s<>"'“”【】（），。；、\u3400-\u9fff]+|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/gi;
+      for (const [raw] of String(text || '').matchAll(pattern)) {
+        let value = raw.replace(/[.,;!]+$/, '');
+        const kind = /^https?:/i.test(value) ? 'url' : 'email';
+        if (kind === 'url') {
+          if (!value.includes('(')) value = value.replace(/\)$/, '');
+          try { new URL(value); } catch { continue; }
+        }
+        const key = kind === 'email' ? value.toLowerCase() : value;
+        if (!contacts.has(key)) contacts.set(key, {kind, value});
+      }
+    }
+    collect(job.application);
+    // Earlier Pages imports inferred links from text that could include a neighbouring merged cell.
+    const inferred = job.kind === 'excel' && contacts.size && job.url && String(job.text || '').includes(job.url)
+      && !String(job.application).includes(job.url);
+    if (!inferred) collect(job.url);
+    collect(job.email);
+    if (!contacts.size || (!job.application && !job.email)) collect([job.exam, job.text].join('\n'));
+    return [...contacts.values()];
+  }
   function parse(row, cfg = {}) {
     const text = [row.title, row.text].filter(Boolean).join('\n').trim();
     const lines = text
@@ -247,6 +272,7 @@
     });
   }
   const api = {
+    applicationContacts,
     preview,
     categories,
     suggestions,

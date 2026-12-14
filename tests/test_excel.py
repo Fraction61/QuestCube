@@ -10,6 +10,16 @@ from attachments import spreadsheet
 
 
 class ExcelImport(unittest.TestCase):
+    def test_application_email_and_link(self):
+        from attachments import records
+        from datetime import date
+        rows = [['公司', '岗位', '投递链接', '投递邮箱'], ['示例证券', '研究实习', '网申', '发简历']]
+        links = {2: {2: 'https://example.org/jobs', 3: 'mailto:hr@example.org?subject=CV'}}
+        row, = records(rows, '实习', date(1899, 12, 30), links)['rows']
+        self.assertEqual(row['url'], 'https://example.org/jobs')
+        self.assertIn('hr@example.org', row['email'])
+        self.assertNotIn('subject', row['email'])
+
     def test_embedded_links(self):
         template = (ROOT / 'tests/empty.xlsx').read_bytes()
         sheet, = spreadsheet(template, 'xlsx')
