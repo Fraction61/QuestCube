@@ -133,17 +133,22 @@ const monthLabel = (m) => m.replace(/(\d+)-(\d+)/, (_, y, mo) => `${y} 年 ${Num
 function monthly(m) {
   let c = db.cubes.find((x) => x.id === m);
   if (!c) {
-    c = mkCube(m, monthLabel(m));
+    const trashed = db.trash?.some((x) => x.id === m);
+    c = mkCube(trashed ? crypto.randomUUID() : m, monthLabel(m));
+    if (trashed) c.custom = true;
     db.cubes.push(c);
   }
   return c;
 }
-if (!db.cubes.length) {
+if (!Array.isArray(db.trash)) db.trash = [];
+if (!db.cubes.length && !db.initialized) {
   const c = mkCube('demo', monthLabel(now));
   demo.forEach((j) => addTo(c, j));
   db.cubes.push(c);
 }
-monthly(now);
+db.initialized = true;
+if (db.cubes.length && !db.cubes.some((c) => c.id === now) && !db.trash.some((c) => c.id === now)) monthly(now);
+if (!db.cubes.some((c) => c.id === db.active)) db.active = db.cubes[0]?.id || '';
 const current = () => db.cubes.find((c) => c.id === db.active) || db.cubes[0];
 const jobs = () => [...db.jobs, ...demo],
   job = (id) => db.jobs.find((j) => j.id === id) || demo.find((j) => j.id === id);
@@ -158,7 +163,8 @@ let layer = 0,
   redo = JSON.parse(localStorage.getItem(dataKey + '-redo') || '[]'),
   online = false,
   excelReady = false,
-  hoverFace = -1;
+  hoverFace = -1,
+  libraryView = 'cubes';
 const stage = $('#stage'),
   dialog = $('#dialog'),
   menu = $('#menu');
@@ -195,8 +201,9 @@ function travel(from, to) {
   clip = null;
   save();
   pushConfig();
-  if (last === db.active && layer === 1 && current().faces[face]) render();
+  if (last === db.active && layer === 1 && current()?.faces[face]) render();
   else home();
+  if (dialog.open && dialog.classList.contains('libraryDialog')) library();
   notify(from === undo ? '已撤销' : '已重做');
 }
 let timer;
@@ -240,9 +247,11 @@ function goBack() {
 function frame() {
   const c = current();
   $('#top').innerHTML =
-    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">QuestCube</button><i></i><button class="date" data-act="library">${icon(c.custom ? 'cube' : 'calendar', 17)}${esc(c.name)}${icon('down', 15)}</button></div><div class="line topactions">${c.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
+    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">QuestCube</button><i></i><button class="date" data-act="library">${icon(c ? (c.custom ? 'cube' : 'calendar') : 'library', 17)}${esc(c?.name || '魔方库为空')}${c ? icon('down', 15) : ''}</button></div><div class="line topactions">${c?.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
   const hints =
-    layer === 0
+    !c
+      ? [['library', '魔方库为空，可创建或恢复魔方']]
+      : layer === 0
       ? [
           ['drag', '拖动左右翻面'],
           ['mouse', '滚轮上下翻面'],
@@ -280,8 +289,10 @@ function render() {
   frame();
   stage.className = 'level' + layer;
   stage.innerHTML =
-    (layer < 2 ? legend() : '') + (layer ? button('back', '返回上一级', 'back', 'round goBack') : '');
-  if (!layer) overview();
+    (current() && layer < 2 ? legend() : '') + (layer ? button('back', '返回上一级', 'back', 'round goBack') : '');
+  if (!current()) {
+    stage.insertAdjacentHTML('beforeend', `<section class="emptyLibrary"><div class="emptyCube">${icon('cube', 32)}</div><h2>魔方库为空</h2><p>创建一个魔方，或从回收站恢复已有魔方。</p><div>${button('library', '打开魔方库', 'library', 'surface text')}${button('create', '新建魔方', 'plus', 'primary text')}</div></section>`);
+  } else if (!layer) overview();
   else if (layer === 1) board();
   else if (layer === 2 || detail === 'apply') {
     net();
@@ -811,19 +822,68 @@ function modal(title, body, extra = '', cls = '') {
 }
 const actions = (saveLabel, act, cancel = 'close') =>
   `<div class="actions">${button(cancel, '取消', '', 'text surface')}${button(act, saveLabel, '', 'text primary')}</div>`;
+function cubeMini(c) {
+  const depth = small ? 18.5 : 23;
+  return `<div class="mini${small ? ' miniSmall' : ''}">${[0, 1, 2].map((f) => `<span style="background:${color(f, 'base', null, c)};transform:${rotations[f]} translateZ(${depth}px)"></span>`).join('')}</div>`;
+}
 function library() {
+  const trashed = [...(db.trash || [])].sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
+  const content = libraryView === 'cubes'
+    ? `<p class="libraryHint">长按魔方可移入回收站。</p><div class="shelves">${[...db.cubes]
+        .sort((a, b) => (a.id === 'demo' ? 1 : b.id === 'demo' ? -1 : b.id.localeCompare(a.id)))
+        .map((c) => `<button class="book ${c === current() ? 'chosen' : ''}" data-load="${esc(c.id)}">${cubeMini(c)}<strong>${esc(c.name)}</strong><small>${c.id === 'demo' ? '示例数据' : c.custom ? '自定义' : '月度'} · ${new Set(c.faces.flat()).size} 个岗位</small></button>`)
+        .join('') || '<p class="libraryEmpty">还没有魔方，点右上角加号创建一个。</p>'}</div>`
+    : `<div class="trashList">${trashed.map((c) => {
+        const deletedAt = c.deletedAt ? new Date(c.deletedAt).toLocaleString() : '删除时间未知';
+        const binId = c.trashId || c.id;
+        return `<article class="trashItem">${cubeMini(c, true)}<div class="trashMeta"><strong>${esc(c.name)}</strong><small>删除于 ${esc(deletedAt)}</small></div>${button('restoreCube', '恢复', 'refresh', 'surface text', `data-bin-id="${esc(binId)}"`)}</article>`;
+      }).join('') || '<p class="libraryEmpty">回收站是空的。</p>'}</div>`;
   modal(
-    '库',
-    `<div class="shelves">${[...db.cubes]
-      .sort((a, b) => (a.id === 'demo' ? 1 : b.id === 'demo' ? -1 : b.id.localeCompare(a.id)))
-      .map(
-        (c) =>
-          `<button class="book ${c === current() ? 'chosen' : ''}" data-load="${esc(c.id)}"><div class="mini">${[0, 1, 2].map((f) => `<span style="background:${color(f, 'base', null, c)};transform:${rotations[f]} translateZ(23px)"></span>`).join('')}</div><strong>${esc(c.name)}</strong><small>${c.id === 'demo' ? '示例数据' : c.custom ? '自定义' : '月度'} · ${new Set(c.faces.flat()).size} 个岗位</small></button>`,
-      )
-      .join('')}</div>`,
+    libraryView === 'cubes' ? '魔方库' : '回收站',
+    `<div class="libraryTabs">${button('showCubes', `魔方库 (${db.cubes.length})`, 'library', libraryView === 'cubes' ? 'selected' : 'surface')}${button('showTrash', `回收站 (${trashed.length})`, 'delete', libraryView === 'trash' ? 'selected' : 'surface')}${undo.length ? button('undo', '撤销上一步', 'undo', 'surface text') : ''}</div>${content}`,
     button('create', '新建魔方', 'plus', 'smallPlus'),
     'libraryDialog',
   );
+}
+function deleteCube(id) {
+  const cube = db.cubes.find((c) => c.id === id);
+  if (!cube) return;
+  change(() => {
+    db.cubes = db.cubes.filter((c) => c.id !== id);
+    db.trash.unshift({ ...cube, trashId: crypto.randomUUID(), deletedAt: new Date().toISOString() });
+    if (db.active === id) {
+      db.active = db.cubes[0]?.id || '';
+      layer = 0;
+      query = '';
+      offset = 0;
+      basis = new DOMMatrix();
+    }
+  });
+  library();
+  notify('已移入回收站，可从回收站恢复或撤销');
+}
+function restoreCube(binId) {
+  const index = db.trash.findIndex((c) => (c.trashId || c.id) === binId);
+  if (index < 0) return;
+  libraryView = 'cubes';
+  change(() => {
+    const [item] = db.trash.splice(index, 1);
+    const cube = { ...item };
+    delete cube.trashId;
+    delete cube.deletedAt;
+    if (db.cubes.some((c) => c.id === cube.id)) {
+      cube.id = crypto.randomUUID();
+      cube.custom = true;
+    }
+    db.cubes.unshift(cube);
+    db.active = cube.id;
+    layer = 0;
+    query = '';
+    offset = 0;
+    basis = new DOMMatrix();
+  });
+  library();
+  notify('已从回收站恢复魔方');
 }
 function create() {
   modal(
@@ -842,6 +902,7 @@ function createSave() {
     return;
   }
   const c = mkCube(crypto.randomUUID(), name);
+  libraryView = 'cubes';
   arrange(c, Engine.layout(db.cfg));
   c.custom = true;
   dialog.close();
@@ -929,7 +990,7 @@ function paste() {
 function help() {
   modal(
     '使用帮助',
-    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理岗位</h3><p>双击空白处打开魔方库，点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理魔方与岗位</h3><p>双击空白处打开魔方库，长按魔方可移入回收站，在回收站可以恢复，也可点撤销返回上一步。点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
   );
 }
 const checks = (a, checked, cls) =>
@@ -1132,6 +1193,8 @@ const commands = {
   home,
   back: goBack,
   library,
+  showCubes: () => { libraryView = 'cubes'; library(); },
+  showTrash: () => { libraryView = 'trash'; library(); },
   create,
   createSave,
   help,
@@ -1186,7 +1249,51 @@ document.addEventListener('contextmenu', showMenu);
 document.addEventListener('pointerdown', (e) => {
   if (!menu.contains(e.target)) menu.hidden = true;
 });
+let cubeHold = null,
+  suppressLibraryClick = false;
+document.addEventListener('pointerdown', (e) => {
+  const book = e.target.closest('.book[data-load]');
+  if (!book || !dialog.open || !dialog.classList.contains('libraryDialog') || !e.isPrimary || e.button !== 0) return;
+  if (cubeHold) clearTimeout(cubeHold.timer);
+  const hold = { book, id: book.dataset.load, pointerId: e.pointerId, x: e.clientX, y: e.clientY, fired: false };
+  cubeHold = hold;
+  book.classList.add('hold-pending');
+  hold.timer = setTimeout(() => {
+    if (cubeHold !== hold || !book.isConnected) return;
+    hold.fired = true;
+    suppressLibraryClick = true;
+    book.classList.remove('hold-pending');
+    deleteCube(hold.id);
+  }, 650);
+}, true);
+document.addEventListener('pointermove', (e) => {
+  if (!cubeHold || e.pointerId !== cubeHold.pointerId || cubeHold.fired) return;
+  if (Math.hypot(e.clientX - cubeHold.x, e.clientY - cubeHold.y) > 10) {
+    clearTimeout(cubeHold.timer);
+    cubeHold.book.classList.remove('hold-pending');
+    cubeHold = null;
+  }
+}, true);
+function finishCubeHold(e) {
+  if (!cubeHold || e.pointerId !== cubeHold.pointerId) return;
+  const hold = cubeHold;
+  clearTimeout(hold.timer);
+  hold.book.classList.remove('hold-pending');
+  cubeHold = null;
+  if (hold.fired) setTimeout(() => { suppressLibraryClick = false; }, 120);
+}
+document.addEventListener('pointerup', finishCubeHold, true);
+document.addEventListener('pointercancel', finishCubeHold, true);
+document.addEventListener('contextmenu', (e) => {
+  if (e.target.closest('.book[data-load]')) e.preventDefault();
+});
 document.addEventListener('click', (e) => {
+  if (suppressLibraryClick) {
+    suppressLibraryClick = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return;
+  }
   if (Date.now() < blockClick) return;
   if (netMotion && e.target === stage) return;
   const b = e.target.closest('button');
@@ -1203,8 +1310,9 @@ document.addEventListener('click', (e) => {
     if (!e.target.closest('.find,.board,aside,article,#menu,header,footer')) goBack();
     return;
   }
-  const { act, face: f, id, detail: k, color: p, load, review: r, empty } = b.dataset;
-  if (act) commands[act]?.();
+  const { act, face: f, id, detail: k, color: p, load, review: r, empty, binId } = b.dataset;
+  if (act === 'restoreCube') restoreCube(binId);
+  else if (act) commands[act]?.();
   else if (f != null) openFace(+f);
   else if (id) {
     selected = id;
@@ -1269,8 +1377,8 @@ function restore() {
       const backup = JSON.parse(await picker.files[0].text());
       const ids = new Set([...demo, ...backup.jobs].map((j) => j.id));
       if (
-        !backup.cubes.length ||
-        !backup.cubes.some((c) => c.id === backup.active) ||
+        (!backup.cubes.length && !(backup.trash || []).length) ||
+        (backup.cubes.length && !backup.cubes.some((c) => c.id === backup.active)) ||
         !backup.cubes.every(
           (c) =>
             c.faces.length >= 6 &&
@@ -1293,7 +1401,7 @@ function restore() {
         throw Error();
       modal(
         '恢复魔方备份',
-        `<p>将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个魔方和 ${backup.jobs.length} 条正式岗位。当前筛选设置会保留。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
+        `<p>将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个在库魔方、${backup.trash?.length || 0} 个回收站魔方和 ${backup.jobs.length} 条正式岗位。当前筛选设置会保留。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
       );
       $('[data-act=confirmRestore]').onclick = () => {
         dialog.close();
@@ -1302,8 +1410,10 @@ function restore() {
         change(() => {
           db.cubes = backup.cubes;
           db.jobs = backup.jobs;
+          db.trash = Array.isArray(backup.trash) ? backup.trash : [];
           db.active = backup.active;
-          monthly(Engine.month());
+          db.initialized = true;
+          if (db.cubes.length && !db.cubes.some((c) => c.id === Engine.month()) && !db.trash.some((c) => c.id === Engine.month())) monthly(Engine.month());
         });
         notify('已恢复，可撤销');
       };
