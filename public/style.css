@@ -706,6 +706,17 @@ button.piece:hover:not(:disabled) {
   font-size: 13px;
   opacity: 0.8;
 }
+.applyLocation {
+  display: flex;
+  gap: 9px;
+  margin: 0 0 12px;
+  align-items: baseline;
+}
+.applyLocation b {
+  font-size: 12px;
+  opacity: 0.72;
+  flex: none;
+}
 .applicationBack h2 {
   margin: 6px 0 18px;
   font-size: clamp(22px, 4vmin, 28px);
@@ -791,6 +802,34 @@ a[data-address] {
 }
 .expanded h2 {
   margin: 12px 0 24px;
+}
+.mainExpanded {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 18px;
+  padding: 12px 8px 30px;
+}
+.mainJobTitle {
+  margin: 0 !important;
+  font-size: clamp(28px, 5.2vmin, 42px);
+  line-height: 1.35;
+}
+.mainSalary {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+  font-size: clamp(20px, 3.5vmin, 28px);
+  font-weight: 650;
+}
+.mainSalary span {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  opacity: 0.68;
 }
 .expanded li {
   margin: 12px 0;

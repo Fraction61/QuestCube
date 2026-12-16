@@ -145,6 +145,54 @@
     if (!contacts.size || (!job.application && !job.email)) collect([job.exam, job.text].join('\n'));
     return [...contacts.values()];
   }
+  const normalizeFragment = (value) => String(value || '')
+    .replace(/^\s*(?:[•·●▪-]|\d{1,2}[.、）)]|[（(]\d{1,2}[)）])\s*/, '')
+    .replace(/^(?:到岗要求|到岗时间|技能要求|岗位要求|任职要求|职位要求|任职资格|专业要求|招聘要求)\s*[：:]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const uniqueFragments = (value) => {
+    const seen = new Set();
+    return String(value || '')
+      .split(/[,，、;；\n。]+/)
+      .map(normalizeFragment)
+      .filter((line) => {
+        const key = line.toLowerCase().replace(/[\s，。；、,.!！?？:：]+/g, '');
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+  };
+  const attendanceSignal = /到岗|入职|每周|每月|每个工作日|出勤|实习期|实习时长|连续|至少|不少于|不低于|可持续|长期|短期|尽快|工作日|开始时间|起止时间|时间要求|\d+\s*[个]?\s*(?:月|周|天|日)/i;
+  const attendanceNoise = /院校|学校|专业(?:要求|不限|为|背景)?|学历|本科|硕士|博士|研究生|年级|工作地点|办公地点|地点|城市|驻地|远程|线下|技能|Python|SQL|Excel/i;
+  const skillNoise = /实习(?:津贴|补贴|薪资)|津贴|补贴|餐补|交通补|房补|住房补|福利|工作地点|办公地点|工作城市|城市|驻地|远程|线下|简历(?:要求|投递)?|投递(?:方式|要求|邮箱)?|邮箱|招聘流程|笔试|面试|(?:专业|院校|学校)(?:要求|背景|优先|不限|为)?|学历|本科|硕士|博士|研究生|年级|到岗|每周|每月|出勤|实习期|实习时长|尽快到岗|长期实习|短期实习|(?:至少|不少于|不低于)\s*\d+\s*(?:个)?(?:月|周|天)|\d+\s*(?:个)?(?:月|周|天)|薪资|工资|报酬/i;
+  function attendanceOnly(value) {
+    const kept = uniqueFragments(value).filter((line) => attendanceSignal.test(line) && !attendanceNoise.test(line));
+    return kept.join('\n') || '到岗要求未注明';
+  }
+  function skillOnly(value, city = '') {
+    const location = String(city || '').trim();
+    const kept = uniqueFragments(value).filter((line) => {
+      if (location && location !== '城市待确认' && line.includes(location)) return false;
+      return !skillNoise.test(line);
+    });
+    return kept.join('\n') || '技能要求未注明';
+  }
+  function examWithLocation(value, city = '') {
+    const base = uniqueFragments(value).filter((line) => line !== '未注明');
+    const location = String(city || '').trim();
+    if (location && location !== '城市待确认' && !base.some((line) => line.includes(location))) {
+      base.push('工作地点：' + location);
+    }
+    return base.join('\n') || '未注明';
+  }
+  function sanitize(job) {
+    if (!job || typeof job !== 'object') return job;
+    const copy = { ...job };
+    copy.attendance = attendanceOnly(copy.attendance);
+    copy.skills = skillOnly(copy.skills, copy.city);
+    copy.exam = examWithLocation(copy.exam, copy.city);
+    return copy;
+  }
   function parse(row, cfg = {}) {
     const text = [row.title, row.text].filter(Boolean).join('\n').trim();
     const cleanLines = (value) => {
@@ -163,8 +211,8 @@
     const linesFor = (value, re) => cleanLines(value).filter((t) => re.test(t)).join('\n');
     const read = (name) => match(new RegExp('(?:^|[\\n；;【])(?:' + name + ')[】 \\t：:]+([^\\n；;。]+)'));
     const companyNoise = /^(?:公司|公司名称|公司名|公司待确认|招聘|招聘信息|招聘信息汇总|招聘详情|招聘简章|招聘公告|招聘岗位|实习招聘信息|校招信息|汇总|校招|校园招聘|实习招聘|岗位|岗位信息|职位|职位信息|岗位职责|工作职责|任职要求|岗位要求|投递方式|单位|机构|基金|证券|股份|资本|银行|投资|咨询|资管|信托|保险|债券|股票|集团)$/i;
-    const companyTerms = '股份有限公司|有限责任公司|有限公司|股份|证券|基金|债券|股票|资本|银行|投资|咨询|资管|信托|保险|集团|公司';
-    const companyPattern = new RegExp('^([\\u4e00-\\u9fa5A-Za-z0-9（）()·&＆]{2,48}?(?:' + companyTerms + '))(?=$|[\\s：:|｜—–-])');
+    const companyTerms = '股份有限公司|有限责任公司|有限公司|股份|证券|基金|债券|股票|资本|银行|投资|投资管理|咨询|资管|信托|保险|集团|公司';
+    const companyPattern = new RegExp('^([\\u4e00-\\u9fa5A-Za-z0-9（）()·&＆]{2,48}?(?:' + companyTerms + '))(?=$|[\\s：:|｜—–-（(])');
     const companyName = (value) => {
       let clean = String(value || '').trim()
         .replace(/^(?:公司名称?|公司名|机构|企业名称?|招聘单位|实习单位|单位)[：:\s]+/, '')
@@ -263,18 +311,21 @@
       row.experience ||
       linesFor(text, /经验|院校|大学|研究生|硕士|本科|博士|专业|学历|年级|学校/) ||
       '经验及院校要求未注明';
-    const attendance =
-      row.attendance || linesFor(text, /到岗|每周|出勤|个月|线下|远程|实习期/) || '到岗要求未注明';
-    const exam =
+    const attendance = attendanceOnly(
+      row.attendance || linesFor(text, /到岗|每周|出勤|个月|线下|远程|实习期|长期|短期/),
+    );
+    const examBase =
       row.exam ||
       [...text.matchAll(/(?:无|免|无需|没有|不设|不需要)?(?:笔试|面试)/g)]
         .map((x) => x[0])
         .filter((v, i, a) => a.indexOf(v) === i)
         .join(' / ') ||
       '未注明';
-    const skills = (hasSections
+    const exam = examWithLocation(examBase, city);
+    const skillSourceClean = hasSections
       ? cleanLines(skillSource).join('\n')
-      : linesFor(skillSource, /技能|能力|熟悉|熟练|掌握|精通|要求|Python|SQL|Excel|Wind/i)) || '技能要求未注明';
+      : linesFor(skillSource, /技能|能力|熟悉|熟练|掌握|精通|要求|Python|SQL|Excel|Wind/i);
+    const skills = skillOnly(skillSourceClean, city);
     const duties = (hasSections
       ? cleanLines(dutySource).join('\n')
       : linesFor(dutySource, /职责|职能|负责|工作内容|协助|参与|撰写|跟踪|整理/)) || '工作职责未注明';
@@ -307,7 +358,7 @@
     };
     if (!hit(city, split(cfg.cities)) || !hit(company, split(cfg.companies))) return null;
 
-    return job;
+    return sanitize(job);
   }
   function excelKey(job) {
     return [job.company, job.title, job.city, job.field, job.date, job.pay, job.duties, job.skills, job.attendance]
@@ -352,6 +403,10 @@
     split,
     parse,
     classify,
+    attendanceOnly,
+    skillOnly,
+    examWithLocation,
+    sanitize,
   };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Engine = api;

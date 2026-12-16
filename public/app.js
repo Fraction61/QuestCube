@@ -68,6 +68,7 @@ function cleanConfig(cfg) {
   return { categories: Engine.filters(cfg), cities: cfg.cities || '', companies: cfg.companies || '' };
 }
 db.cfg = cleanConfig(db.cfg);
+if (Engine.sanitize && Array.isArray(db.jobs)) db.jobs = db.jobs.map(Engine.sanitize);
 const mkCube = (id, name) => ({ id, name, faces: cats.map(() => []), colors: [0, 1, 2, 3, 4, 5] });
 const namesFor = (c) => c.layout || cats;
 const faceName = (i) => namesFor(current())[i] || '空白面';
@@ -700,6 +701,7 @@ function showApplication() {
       <div class="addressContent">
         <small>${esc(j.company)} · ${esc(j.title || j.field)}</small>
         <h2 id="applyTitle">投递方式</h2>
+        <p class="applyLocation"><b>工作地点</b>${esc(j.city || '城市待确认')}</p>
         ${links || '<p>该岗位未提供投递链接或邮箱。</p>'}
         ${contacts.length ? '<div class="addressHint">轻点打开，长按复制</div>' : ''}
         ${j.demo ? '<div class="addressHint">示例地址，仅供体验，请勿投递</div>' : ''}
@@ -804,10 +806,10 @@ function expanded() {
   const j = job(selected);
   stage.insertAdjacentHTML(
     'beforeend',
-    `<article class="expanded" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')}">${button('back', '收起', 'close', 'plain')}<small>${esc(j.company)} · ${esc(j.field)} · ${esc(j.city)}</small><h2>${fields[detail]}</h2>${
+    `<article class="expanded" style="--light:${color(face, 'light')};--ink:${color(face, 'ink')}">${button('back', '收起', 'close', 'plain')}<small>${esc(j.company)} · ${esc(j.field)} · ${esc(j.city)}</small>${
       detail === 'main'
-        ? `<h3>${esc(j.title || faceName(face) + '实习生')} · ${esc(j.pay)}</h3>${applicationInfo(j)}<p>${esc(j.text || '本条为演示数据。')}</p>`
-        : `<ul>${parts(j[detail])
+        ? `<div class="mainExpanded"><h2 class="mainJobTitle">${esc(j.title || faceName(face) + '实习生')}</h2><p class="mainSalary"><span>薪资详情</span>${esc(j.pay)}</p></div>`
+        : `<h2>${fields[detail]}</h2><ul>${parts(j[detail])
             .map((t) => `<li>${esc(t)}</li>`)
             .join('')}</ul>`
     }</article>`,
@@ -1172,7 +1174,8 @@ async function pull() {
     excelReady = data.excel;
     if (data.cfg) db.cfg = cleanConfig(data.cfg);
     const seen = new Set(db.jobs.map(j => j.id));
-    for (const j of data.jobs.filter(j => !seen.has(j.id))) {
+    for (const raw of data.jobs.filter(j => !seen.has(j.id))) {
+      const j = Engine.sanitize ? Engine.sanitize(raw) : raw;
       db.jobs.push(j);
       addTo(monthly(j.month), j);
     }
@@ -1403,7 +1406,7 @@ function restore() {
         clip = null;
         change(() => {
           db.cubes = backup.cubes;
-          db.jobs = backup.jobs;
+          db.jobs = backup.jobs.map(Engine.sanitize);
           db.trash = Array.isArray(backup.trash) ? backup.trash : [];
           db.active = backup.active;
           db.initialized = true;
