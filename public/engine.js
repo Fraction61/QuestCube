@@ -147,18 +147,38 @@
   }
   function parse(row, cfg = {}) {
     const text = [row.title, row.text].filter(Boolean).join('\n').trim();
-    const lines = text
-      .split(/[\n；;。]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
+    const cleanLines = (value) => {
+      const seen = new Set();
+      return String(value || '').split(/[\n；;。]+/).map((line) => line
+        .replace(/^\s*(?:[•·●▪-]|\d{1,2}[.、）)]|[（(]\d{1,2}[)）])\s*/, '')
+        .replace(/\s+/g, ' ').trim()).filter((line) => {
+          const key = line.toLowerCase().replace(/[\s，。；、,.!！?？:：]+/g, '');
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+    };
+    const lines = cleanLines(text);
     const match = (re) => text.match(re)?.[1]?.trim() || '';
-    const linesFor = (re) => lines.filter((t) => re.test(t)).join('\n');
+    const linesFor = (value, re) => cleanLines(value).filter((t) => re.test(t)).join('\n');
     const read = (name) => match(new RegExp('(?:^|[\\n；;【])(?:' + name + ')[】 \\t：:]+([^\\n；;。]+)'));
-    const company =
-      row.company ||
-      read('公司|公司名|机构|企业名称') ||
-      match(/([\u4e00-\u9fa5A-Za-z0-9]{2,14}(?:证券|基金|资本|银行|投资|咨询|资管|信托|保险))/) ||
-      '公司待确认';
+    const companyNoise = /^(?:公司|公司名称|公司名|公司待确认|招聘|招聘信息|招聘信息汇总|招聘详情|招聘简章|招聘公告|招聘岗位|实习招聘信息|校招信息|汇总|校招|校园招聘|实习招聘|岗位|岗位信息|职位|职位信息|岗位职责|工作职责|任职要求|岗位要求|投递方式|单位|机构|基金|证券|股份|资本|银行|投资|咨询|资管|信托|保险|债券|股票|集团)$/i;
+    const companyTerms = '股份有限公司|有限责任公司|有限公司|股份|证券|基金|债券|股票|资本|银行|投资|咨询|资管|信托|保险|集团|公司';
+    const companyPattern = new RegExp('^([\\u4e00-\\u9fa5A-Za-z0-9（）()·&＆]{2,48}?(?:' + companyTerms + '))(?=$|[\\s：:|｜—–-])');
+    const companyName = (value) => {
+      let clean = String(value || '').trim()
+        .replace(/^(?:公司名称?|公司名|机构|企业名称?|招聘单位|实习单位|单位)[：:\s]+/, '')
+        .replace(/^(?:(?:20\d{2}(?:年|届)?\s*)?(?:校园招聘|实习招聘|校招|招聘(?:信息|详情|简章|公告|岗位|名称)?))[\s：:|｜—–-]*/i, '')
+        .trim();
+      const identified = clean.match(companyPattern);
+      if (identified) clean = identified[1].trim();
+      return clean && !companyNoise.test(clean) ? clean : '';
+    };
+    const companyFromText = text.split(/[\r\n]+/).map((line) => {
+      const identified = companyName(line);
+      return identified && companyPattern.test(identified) ? identified : '';
+    }).find(Boolean);
+    const company = companyName(row.company) || companyName(read('公司|公司名|机构|企业名称')) || companyFromText || '公司待确认';
     const city =
       row.city ||
       read('地点|城市|工作地点') ||
@@ -166,7 +186,19 @@
         /(北京|上海|深圳|广州|杭州|南京|成都|武汉|香港|天津|苏州|远程|重庆|长沙|厦门|合肥|西安|宁波|青岛|福州)/,
       ) ||
       '城市待确认';
-    const title = row.role || read('岗位|职位|实习岗位') || lines[0] || '';
+    const roleNoise = /^(?:公司|公司名称|公司名|招聘|招聘信息|招聘详情|招聘简章|招聘公告|招聘岗位|校园招聘|实习招聘|岗位|岗位信息|职位|职位信息|岗位职责|工作职责|职责描述|工作内容|任职要求|岗位要求|技能要求|投递方式)$/i;
+    const cleanRole = (value) => {
+      let candidate = String(value || '').trim()
+        .replace(/^(?:(?:20\d{2}(?:年|届)?\s*)?(?:校园招聘|实习招聘|校招|招聘(?:信息|详情|简章|公告|岗位|名称)?))[\s：:|｜—–-]+/i, '')
+        .trim();
+      if (company && candidate.startsWith(company)) candidate = candidate.slice(company.length).replace(/^[\s：:|｜—–-]+/, '').trim();
+      if (/^(?:岗位职责|工作职责|职责描述|工作内容|任职要求|岗位要求|技能要求|职位描述|招聘详情|招聘信息)\s*[：:]/.test(candidate)) return '';
+      return candidate && !roleNoise.test(candidate) ? candidate : '';
+    };
+    const roleLabel = text.match(/(?:^|[\n；;])\s*(?:实习岗位|岗位名称|职位名称|招聘职位|招聘岗位|实习职位|岗位|职位)(?!职责|要求|描述|信息|详情|类别|流程|条件)\s*[：:]\s*([^\n；;。]+)/i)?.[1];
+    const roleSignal = /量化|研究|分析师|分析|研究员|工程师|产品|运营|开发|助理|顾问|交易|投资|实习|intern|trainee|broker/i;
+    const inferredRole = lines.map(cleanRole).find((line) => line && roleSignal.test(line) && !/^(?:岗位职责|工作职责|职责描述|岗位要求|任职要求|技能要求|工作内容|职位描述)\s*[：:]/.test(line));
+    const title = cleanRole(row.role) || cleanRole(roleLabel) || inferredRole || lines.map(cleanRole).find((line) => line && line !== company) || '';
     const explicit = Array.isArray(row.types)
       ? row.types
           .map((x) => (typeof x === 'number' ? x : categories.indexOf(x)))
@@ -199,12 +231,40 @@
         match(/(\d{2,5}(?:\s*[-~到至–]\s*\d{2,5})?\s*(?:元|块|RMB)?\s*(?:\/|每)(?:天|日|月|小时))/i) ||
         '未注明',
     ).replace(/元\s*\//, '/');
+    const sectionHeads = {
+      duties: ['岗位职责与任职要求','岗位职责和任职要求','岗位职责和要求','岗位职责','工作职责','职位职责','职责描述','主要职责','核心职责','日常职责','职责','职能','实习内容','工作内容','岗位内容','岗位描述','职位描述','主要工作内容','工作任务','工作描述'],
+      skills: ['岗位要求','任职要求','应聘要求','职位要求','任职资格','任职条件','技能要求','专业要求','招聘要求','技能需求','岗位需求','能力要求','资格要求','我们希望你','我们期待你','希望你','加分项','具备以下优先'],
+      other: ['岗位亮点','你能收获','实习收获','我们提供','你将获得','实习福利','实习说明','录用流程','投递方式','网申通道','简历投递','申请方式','投递邮箱','命名要求','公司简介','公司介绍'],
+    };
+    const sectionNames = Object.values(sectionHeads).flat().sort((a, b) => b.length - a.length);
+    const sectionPattern = new RegExp('(?:^|[\\n；;。])\\s*(?:(?:[（(]?\\d{1,2}[.、）)]|[一二三四五六七八九十]+[、.])\\s*)?(?:【\\s*)?(' + sectionNames.join('|') + ')(?:\\s*】)?\\s*(?:[：:]|(?=\\r?$))', 'gm');
+    const readSections = (value) => {
+      const source = String(value || '');
+      const heads = [...source.matchAll(sectionPattern)];
+      const found = {duties: [], skills: [], other: [], has: heads.length > 0};
+      heads.forEach((head, index) => {
+        const end = heads[index + 1]?.index ?? source.length;
+        const start = head.index + head[0].length;
+        const type = Object.keys(sectionHeads).find((key) => sectionHeads[key].includes(head[1]));
+        if (type) found[type].push(source.slice(start, end).trim());
+      });
+      return found;
+    };
+    const parsedSources = [text, row.duties, row.skills].filter(Boolean).map(readSections);
+    const hasSections = parsedSources.some((source) => source.has);
+    const sections = Object.fromEntries(['duties', 'skills', 'other'].map((key) => [key,
+      parsedSources.flatMap((source) => source[key]).filter(Boolean),
+    ]));
+    const rawDuty = row.duties && !readSections(row.duties).has ? row.duties : '';
+    const rawSkills = row.skills && !readSections(row.skills).has ? row.skills : '';
+    const skillSource = hasSections ? [...sections.skills, rawSkills].filter(Boolean).join('\n') : (rawSkills || text);
+    const dutySource = hasSections ? [...sections.duties, rawDuty].filter(Boolean).join('\n') : (rawDuty || text);
     const experience =
       row.experience ||
-      linesFor(/经验|院校|大学|研究生|硕士|本科|博士|专业|学历|年级|学校/) ||
+      linesFor(text, /经验|院校|大学|研究生|硕士|本科|博士|专业|学历|年级|学校/) ||
       '经验及院校要求未注明';
     const attendance =
-      row.attendance || linesFor(/到岗|每周|出勤|个月|线下|远程|实习期/) || '到岗要求未注明';
+      row.attendance || linesFor(text, /到岗|每周|出勤|个月|线下|远程|实习期/) || '到岗要求未注明';
     const exam =
       row.exam ||
       [...text.matchAll(/(?:无|免|无需|没有|不设|不需要)?(?:笔试|面试)/g)]
@@ -212,12 +272,12 @@
         .filter((v, i, a) => a.indexOf(v) === i)
         .join(' / ') ||
       '未注明';
-    const skills =
-      row.skills ||
-      linesFor(/技能|能力|熟悉|熟练|掌握|精通|要求|Python|SQL|Excel|Wind/i) ||
-      '技能要求未注明';
-    const duties =
-      row.duties || linesFor(/职责|职能|负责|工作内容|协助|参与|撰写|跟踪|整理/) || '工作职责未注明';
+    const skills = (hasSections
+      ? cleanLines(skillSource).join('\n')
+      : linesFor(skillSource, /技能|能力|熟悉|熟练|掌握|精通|要求|Python|SQL|Excel|Wind/i)) || '技能要求未注明';
+    const duties = (hasSections
+      ? cleanLines(dutySource).join('\n')
+      : linesFor(dutySource, /职责|职能|负责|工作内容|协助|参与|撰写|跟踪|整理/)) || '工作职责未注明';
     const date = publicationDate(row);
     const job = {
       ...(row.roleContext ? {roleContext:row.roleContext} : {}),

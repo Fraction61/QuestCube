@@ -9,7 +9,7 @@ import zipfile
 import posixpath
 from itertools import zip_longest
 from defusedxml import ElementTree
-from digest import digest_date, unfold
+from digest import digest_date, unfold, unique_lines
 
 
 COLUMNS = {
@@ -98,7 +98,7 @@ def records(rows, name, epoch, links=None, styled=False):
             elif key:
                 if key in ('attendance', 'experience', 'exam'):
                     val = heading + '：' + val
-                row[key] = (row.get(key, '') + '\n' + val).strip()
+                row[key] = unique_lines([row.get(key, ''), val])
             details.append(heading + '：' + display(value, key, epoch))
         if not row.get('company') and not row.get('role') and not row.get('combined'):
             continue
@@ -110,7 +110,7 @@ def records(rows, name, epoch, links=None, styled=False):
                 row.setdefault('url', target)
         if row.get('category'):
             row['types'] = re.split(r'[,，、；;/\n]+', row.pop('category'))
-        row.update(text='\n'.join(details), sheet=name, line=index)
+        row.update(text=unique_lines(details), sheet=name, line=index)
         blocks += 1
         if row.get('combined'):
             highlight = yellow_legend and styled and any(is_yellow(cell) for cell in cells if cell.value is not None)

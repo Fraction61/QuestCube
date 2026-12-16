@@ -30,18 +30,40 @@ async function parsePagesWorkbook(file) {
     const text = [value, ...extra, mapped.summary, mapped.duties, mapped.skills, mapped.experience, mapped.attendance].filter(Boolean).join('\n');
     const lines = String(value || '').split(/[\r\n]+/).map(x => x.trim()).filter(Boolean);
     const explicit = (name) => text.match(new RegExp('(?:^|[\\n；;])\\s*(?:' + name + ')[：:]\\s*([^\\n；;]+)', 'i'))?.[1]?.trim() || '';
-    let company = mapped.company || explicit('公司|机构|企业|单位') || text.match(/([\u4e00-\u9fffA-Za-z0-9]{2,14}(?:证券|基金|资本|银行|投资|咨询|资管|信托|保险))/)?.[1] || '';
-    let role = mapped.role || explicit('实习岗位|招聘岗位|岗位名称|职位名称|岗位|职位');
-    if (!company && lines.length) company = lines.find(x => !labeled.test(x) && !roleSignal.test(x) && !/^https?:/i.test(x)) || '';
-    if (!role) role = lines.find(x => roleSignal.test(x) && !/岗位要求|任职要求|招聘要求|实习时间/.test(x)) || '';
-    if (role && company && role.includes(company)) role = role.slice(role.indexOf(company) + company.length).replace(/^[\s:：|｜—–-]+/, '').trim() || role;
-    if (!role && lines.length > 1) role = lines.find(x => x !== company && !labeled.test(x) && x.length < 100) || '';
+    const companyNoise = /^(?:公司|公司名称|公司名|公司待确认|招聘|招聘信息|招聘信息汇总|招聘详情|招聘简章|招聘公告|招聘岗位|实习招聘信息|校招信息|汇总|校招|校园招聘|实习招聘|岗位|岗位信息|职位|职位信息|岗位职责|工作职责|任职要求|岗位要求|投递方式|单位|机构|基金|证券|股份|资本|银行|投资|咨询|资管|信托|保险|债券|股票|集团)$/i;
+    const companyTerms = '股份有限公司|有限责任公司|有限公司|股份|证券|基金|债券|股票|资本|银行|投资|咨询|资管|信托|保险|集团|公司';
+    const companyPattern = new RegExp('^([\\u4e00-\\u9fffA-Za-z0-9（）()·&＆]{2,48}?(?:' + companyTerms + '))(?=$|[\\s：:|｜—–-])');
+    const companyName = value => {
+      let clean = String(value || '').trim()
+        .replace(/^(?:公司名称?|公司名|机构|企业名称?|招聘单位|实习单位|单位)[：:\s]+/, '')
+        .replace(/^(?:(?:20\d{2}(?:年|届)?\s*)?(?:校园招聘|实习招聘|校招|招聘(?:信息|详情|简章|公告|岗位|名称)?))[\s：:|｜—–-]*/i, '')
+        .trim();
+      const identified = clean.match(companyPattern);
+      if (identified) clean = identified[1].trim();
+      return clean && !companyNoise.test(clean) && !/^(?:岗位职责|工作职责|职责描述|工作内容|任职要求|岗位要求|技能要求|招聘详情|招聘信息)\s*[：:]/.test(clean) ? clean : '';
+    };
+    const companyFromText = text.split(/[\r\n]+/).map(line => {
+      const identified = companyName(line);
+      return identified && companyPattern.test(identified) ? identified : '';
+    }).find(Boolean);
+    let company = companyName(mapped.company) || companyName(explicit('公司|机构|企业|单位')) || companyFromText || '';
+    if (!company) company = lines.map(companyName).find(Boolean) || '';
+    const roleNoise = /^(?:公司|公司名称|公司名|招聘|招聘信息|招聘详情|招聘简章|招聘公告|招聘岗位|校园招聘|实习招聘|岗位|岗位信息|职位|职位信息|岗位职责|工作职责|职责描述|工作内容|任职要求|岗位要求|技能要求|投递方式)$/i;
+    const cleanRole = value => {
+      let candidate = String(value || '').trim().replace(/^(?:(?:20\d{2}(?:年|届)?\s*)?(?:校园招聘|实习招聘|校招|招聘(?:信息|详情|简章|公告|岗位|名称)?))[\s：:|｜—–-]+/i, '').trim();
+      if (company && candidate.startsWith(company)) candidate = candidate.slice(company.length).replace(/^[\s：:|｜—–-]+/, '').trim();
+      if (/^(?:岗位职责|工作职责|职责描述|工作内容|任职要求|岗位要求|技能要求|职位描述|招聘详情|招聘信息)\s*[：:]/.test(candidate)) return '';
+      return candidate && !roleNoise.test(candidate) ? candidate : '';
+    };
+    let role = cleanRole(mapped.role) || cleanRole(explicit('实习岗位|招聘岗位|岗位名称|职位名称|岗位|职位'));
+    if (!role) role = lines.map(cleanRole).find(x => x && roleSignal.test(x) && !roleNoise.test(x)) || '';
+    if (!role) role = lines.map(cleanRole).find(x => x && x !== company && !labeled.test(x) && x.length < 100) || '';
     if (company.includes('｜') || company.includes('|') || company.includes('—') || company.includes(' - ')) {
       const parts = company.split(/\s*[｜|—–-]\s*/);
       if (parts.length > 1) { company = parts[0]; role ||= parts.slice(1).join(' '); }
     }
     const read = key => mapped[key] || explicit(({city:'工作城市|工作地点|实习地点|地点|城市',field:'细分方向|研究方向|方向',pay:'薪资待遇|实习薪资|薪资|薪酬|日薪|待遇',date:'发布日期|发布时间|信息发布日|日期',application:'投递方式|投递链接|网申链接|申请链接',category:'岗位类别|岗位类型|领域分类|大类'})[key] || '(?!)');
-    const out = { ...mapped, company: company || '公司待确认', role: role || lines[0] || '实习岗位待确认', city: read('city'), field: read('field'), pay: read('pay'), date: read('date'), application: mapped.application, text, roleContext: [role, mapped.duties].filter(Boolean).join('\n') };
+    const out = { ...mapped, company: company || '公司待确认', role: role || lines.map(cleanRole).find(x => x && x !== company) || '实习岗位待确认', city: read('city'), field: read('field'), pay: read('pay'), date: read('date'), application: mapped.application, text, roleContext: [role, mapped.duties].filter(Boolean).join('\n') };
     const contacts = Engine.applicationContacts(out);
     out.url = contacts.find(item => item.kind === 'url')?.value;
     if (!out.application && !out.email) out.application = contacts.map(item => item.value).join('\n') || read('application');
