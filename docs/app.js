@@ -822,7 +822,7 @@ function modal(title, body, extra = '', cls = '') {
 }
 const actions = (saveLabel, act, cancel = 'close') =>
   `<div class="actions">${button(cancel, '取消', '', 'text surface')}${button(act, saveLabel, '', 'text primary')}</div>`;
-function cubeMini(c) {
+function cubeMini(c, small = false) {
   const depth = small ? 18.5 : 23;
   return `<div class="mini${small ? ' miniSmall' : ''}">${[0, 1, 2].map((f) => `<span style="background:${color(f, 'base', null, c)};transform:${rotations[f]} translateZ(${depth}px)"></span>`).join('')}</div>`;
 }
