@@ -150,3 +150,59 @@ test('suggested job types recognize roles from the December internship digest', 
     }
   }
 });
+
+test('pasted bracketed and inline headings separate responsibilities from eligibility, logistics and application', () => {
+  const text = '【招聘单位】晨星债券（中国）股份有限公司\n【岗位名称】量化实习生\n' +
+    '岗位职责：熟悉 Wind 并协助研究任职要求：本科及以上，熟悉 Python、SQL，实习至少 3 个月，每周出勤 4 天。' +
+    '熟悉　Python、SQL！工作地点：上海市浦东新区【日薪】150–200【福利】餐补 30元/天' +
+    '【招聘流程】简历筛选 → 一轮面试 → Offer【投递方式】简历请发至 jobs@example.org';
+  const expected = {
+    company: '晨星债券（中国）股份有限公司', title: '量化实习生', duties: '熟悉 Wind 并协助研究',
+    skills: '熟悉 Python、SQL', experience: '本科及以上', attendance: '实习至少 3 个月\n每周出勤 4 天',
+    city: '上海市浦东新区', pay: '150–200/天\n福利：餐补 30/天',
+    exam: '简历筛选 → 一轮面试 → Offer\n工作地点：上海市浦东新区',
+  };
+  for (const engine of [Engine, require('../docs/engine.js')]) {
+    const parsed = engine.parse({text});
+    for (const [key, value] of Object.entries(expected)) assert.equal(parsed[key], value, key);
+    assert.deepEqual(engine.applicationContacts(parsed), [{kind:'email', value:'jobs@example.org'}]);
+    assert.deepEqual(engine.sanitize(parsed), parsed);
+  }
+});
+
+test('combined headings route clear requirements and plain sheet columns preserve skills', () => {
+  const j = parse({
+    company:'博裕投资(Boyu Capital)', role:'研究实习生',
+    text:'【岗位职责及任职要求】1. 负责使用 SQL 清洗数据；2. 英语可以作为工作语言。3. 精通统计建模。\n【到岗时间】下周一',
+    skills:'• Tableau\n2、Power BI\n3. Tableau!\n专业不限，有行业研究实习经验优先，每周至少 3 天，协助使用 Python',
+    attendance:'专业不限，需本科在读\n每周至少 3 天',
+  });
+  assert.equal(j.company, '博裕投资(Boyu Capital)');
+  assert.equal(j.duties, '负责使用 SQL 清洗数据');
+  assert.equal(j.skills, 'Tableau\nPower BI\n英语可以作为工作语言\n精通统计建模');
+  assert.equal(j.attendance, '每周至少 3 天\n到岗时间：下周一');
+  assert.match(j.experience, /专业不限/);
+  assert.match(j.experience, /本科在读/);
+});
+
+test('company names require evidence and retain financial terms and legal suffixes', () => {
+  for (const [text, company] of [
+    ['聚宽投资2027年校园招聘\n量化研究实习生', '聚宽投资'],
+    ['招商基金管理有限公司 | 行业研究实习生', '招商基金管理有限公司'],
+    ['招聘公告：晨星股票股份有限公司｜研究实习生', '晨星股票股份有限公司'],
+    ['【公司】山海债券\n【岗位】投资实习生', '山海债券'],
+    ['招聘信息汇总\n招聘岗位：债券研究实习生\n工作内容：分析股票', '公司待确认'],
+    ['【岗位】债券研究实习生\n公司简介：某证券公司', '公司待确认'],
+    ['负责覆盖金融行业\n行业股票', '公司待确认'],
+  ]) assert.equal(parse({text}).company, company, text);
+  assert.equal(parse({company:'招聘专场', role:'分析实习生'}).company, '公司待确认');
+  assert.equal(parse({company:'美团Keeta', role:'商业分析实习生'}).company, '美团Keeta');
+});
+
+test('a saved job is cleaned without replacing other stored fields', () => {
+  const j = Engine.sanitize({id:'saved-1', title:'行研', city:'杭州', duties:'熟悉 Wind 并协助研究',
+    skills:'熟悉 Wind 并协助研究\n技能要求：会用 Excel\n会用　Excel。\n餐补 20 元\n杭州\n邮箱：jobs@example.org',
+    exam:'一轮面试\n工作地点：杭州\n工作地点：杭州', attendance:'本科在读，每周出勤 4 天\n每周出勤 4 天'});
+  assert.deepEqual(j, {id:'saved-1', title:'行研', city:'杭州', duties:'熟悉 Wind 并协助研究',
+    skills:'会用 Excel', exam:'一轮面试\n工作地点：杭州', attendance:'每周出勤 4 天'});
+});
