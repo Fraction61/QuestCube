@@ -107,6 +107,16 @@
     const form = $('#cloudForm');
     form.onsubmit = e => { e.preventDefault(); authenticate(form); };
     if (!challenge && matchMedia('(pointer: fine)').matches) form.querySelector('input').focus();
+    const code = form.elements.otp;
+    if (code) {
+      code.onpaste = event => {
+        const value = event.clipboardData?.getData('text')?.normalize('NFKC').replace(/\s+/g,'');
+        if (!/^[0-9]{6,10}$/.test(value)) return;
+        event.preventDefault();
+        code.value = value;
+      };
+      if (otpMode && matchMedia('(pointer: fine)').matches) code.focus();
+    }
     function tick() {
       const resend = form.querySelector('[data-cloud=resend]');
       if (!resend || !form.isConnected) return clearInterval(interval);
@@ -150,7 +160,9 @@
     } finally {
       authBusy = false;
       submit.textContent = text;
-      form.querySelectorAll('button').forEach(b => b.disabled = false);
+      form.querySelectorAll('button').forEach(b => {
+        b.disabled = b.dataset.cloud === 'resend' && Date.now() < resendAt;
+      });
     }
   }
   function passwordForm(setting) {
@@ -383,11 +395,11 @@
     if (!btn) return;
     btn.disabled = true;
     handle(btn.dataset.cloud).catch(() => error('操作未完成，请先导出备份后重试。'))
-      .finally(() => { btn.disabled = false; });
+      .finally(() => { btn.disabled = btn.dataset.cloud === 'resend' && Date.now() < resendAt; });
   });
   dialog.addEventListener('close', () => {
     clearInterval(interval);
-    dialog.querySelectorAll('input[type=password]').forEach(input => input.value = '');
+    dialog.querySelectorAll('input[type=password],input[autocomplete=one-time-code]').forEach(input => input.value = '');
     if (state === 'waiting') schedule(100);
     if (active && !dialog.open) resumeFeed();
   });
