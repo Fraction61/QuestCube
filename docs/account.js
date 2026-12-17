@@ -95,13 +95,13 @@
           <details class="otpAlt"><summary>邮件里有数字验证码？</summary><label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code"
             pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的数字" required></label>
           <button class="primary cloudSubmit" type="submit">验证并登录</button></details>`
-        : `<p>已有账号请沿用原登录方式。手机已登录时，也可先在手机「账号与同步」设置密码。</p>
+        : `<p>${otpMode?'输入账号邮箱，在这台设备上填写邮件里的数字验证码。已有账号请使用原邮箱。':'已有账号请沿用原登录方式。手机已登录时，也可先在手机「账号与同步」设置密码。'}</p>
           <label>邮箱地址<input type="email" name="email" required autocomplete="email"
             maxlength="254" placeholder="name@example.com" value="${esc(email)}"></label>`}
         ${challenge ? '' : `<button class="surface cloudSubmit" type="submit">${otpMode?'发送验证码':'发送登录链接'}</button>`}
         ${challenge ? `<div class="cloudRow">${action('change','换个邮箱')}${action('resend','重新发送')}</div>` : ''}
       </form>
-      ${challenge || otpMode ? '' : note('邮件暂时仅发给项目团队成员。其他用户可以使用 GitHub 登录或继续使用游客模式。')}
+      ${challenge ? '' : otpMode ? note('验证码由 Resend 代发。首次验证将创建账号。请勿把验证码转发给他人。') : note('邮件暂时仅发给项目团队成员。其他用户可以使用 GitHub 登录或继续使用游客模式。')}
       ${challenge ? '' : note('登录后，账号中的岗位（含原文、投递进度和备注）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
     checkGitHub();
     const form = $('#cloudForm');
@@ -420,7 +420,7 @@
       show('callback','此浏览器尚未登录', `<p class="cloudState">${callback.expired
         ? '登录链接已失效，可能已在手机或其他浏览器使用。'
         : '登录未完成。请检查网络，确认已授权并允许此网站保存数据。'}</p>
-        <p>一次性链接只能使用一次。手机已登录时，可在手机「账号与同步」设置登录密码，再来这里选择「密码登录」。也可以重新发送邮件，在此浏览器打开新链接。</p>
+        <p>一次性链接只能使用一次。手机已登录时，可在手机「账号与同步」设置登录密码，再来这里选择「密码登录」。也可以${otpMode?'重新申请邮箱验证码，在这台设备输入。':'重新发送邮件，在此浏览器打开新链接。'}</p>
         <div class="cloudRow">${button('close','继续使用游客模式','','surface text')}${action('change','重新登录',true)}</div>`);
     } else if (callback?.failed) notify('本次验证未完成，当前仍使用已登录的账号。');
     client.auth.onAuthStateChange((event, session) => {
