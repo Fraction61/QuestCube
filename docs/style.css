@@ -1871,3 +1871,51 @@ input[type='checkbox'] {
   footer .tools .plain, footer .round { width: 36px; height: 36px; }
   .progressButton { min-height: 36px; }
 }
+
+/* Institution directory and subscriptions */
+.hubDialog { overflow-wrap:anywhere; }
+.hubDialog .modalTitle h2 { min-width:0; font-size:20px; }
+.hubDialog .modalTitle .plain { flex:none; }
+.hubDialog .surface,.hubDialog .primary { font-size:14px; padding:9px 14px; }
+.hubDialog select { display:block; margin-top:6px; border:1px solid #d8dfeb; border-radius:10px; padding:10px; width:100%; background:#fbfcfe; }
+.hubDialog .pair label { min-width:0; flex:1; }
+.hubDialog .hubHint,.hubDialog .hubDesc { color:#566c88; white-space:pre-line; line-height:1.7; }
+.hubDialog .hubRow,.shareBox,.feedCard,.hubStats { display:flex; align-items:center; gap:10px; }
+.hubRow { margin:17px 0 12px; flex-wrap:wrap; }
+.hubRow > :first-child { margin-right:auto; }
+.shareBox { margin:12px 0; }
+.shareBox input[aria-label] { margin:0; min-width:0; flex:1; }
+.shareBox button { flex:none; }
+.feedCard { padding:16px 4px; border-bottom:1px solid #e7edf4; width:100%; text-align:left; }
+.feedCard span:not(.feedIcon) { flex:1; min-width:0; }
+.feedCard span small { display:block; margin-top:3px; color:#60738c; }
+.feedCard .feedIcon { padding:10px; color:#4365a7; border-radius:13px; background:#edf3fc; display:flex; }
+.feedCard b { font-size:12px; color:#1a795d; padding:3px 8px; border-radius:20px; background:#e6f8f1; }
+.feedCard > svg { color:#8291a3; }
+.hubEmpty { text-align:center; margin:30px auto; max-width:320px; color:#445d8b; }
+.hubEmpty p { color:#5f708e; }
+.hubBanner { padding:16px 18px; background:#edf4ff; border-radius:14px; color:#35568d; margin:12px 0; }
+.hubBanner p { color:#4e6589; white-space:pre-wrap; }
+.hubStats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.hubStats div { text-align:center; font-size:13px; color:#466597; padding:13px 0; border-radius:12px; background:#f1f5fc; }
+.hubStats b { display:block; font-size:24px; }
+#chooseList { max-height:46dvh; overflow-y:auto; margin-top:12px; }
+#chooseList label,.hubConsent { display:flex; align-items:flex-start; gap:9px; cursor:pointer; padding:10px 4px; border-bottom:1px solid #edf1f6; margin:0; }
+#chooseList input,.hubConsent input { margin-top:4px; flex:none; }
+.hubDialog .postField { display:grid; grid-template-columns:90px minmax(0,1fr); gap:10px; font-size:14px; margin:12px 0; line-height:1.75; }
+.postField strong { color:#526987; }
+.postField span { white-space:pre-wrap; }
+#hubAlert:empty { display:none; }
+#hubAlert:not(:empty) { background:#edf3fc; border-radius:10px; color:#36537b; padding:12px; position:sticky; bottom:0; z-index:2; }
+@media(max-width:540px) {
+  .hubDialog { max-height:92dvh; padding:17px; }
+  .hubDialog .actions { bottom:-17px; }
+  .hubDialog .surface,.hubDialog .primary { padding:9px 10px; font-size:13px; }
+  .hubDialog .libraryTabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .hubDialog .postField { grid-template-columns:72px minmax(0,1fr); }
+  .hubDialog .pair { display:block; }
+  .hubDialog input:not([type=checkbox]),.hubDialog textarea,.hubDialog select { font-size:16px; }
+  .hubStats { gap:6px; }
+  .feedCard { gap:7px; padding:13px 0; }
+  .feedCard .feedIcon { padding:6px; }
+}

@@ -19,6 +19,7 @@
   const client = supabase.createClient(url, publishableKey, {
     auth: {detectSessionInUrl:true, storageKey:'questcube-auth-' + new URL(url).hostname},
   });
+  const otpMode = window.QuestCubeConfig.emailMode === 'otp';
   let githubEnabled = false;
   async function checkGitHub() {
     if (githubEnabled) return;
@@ -81,10 +82,12 @@
   }
   function login() {
     clearInterval(interval);
-    show('login', challenge ? '在此浏览器打开登录链接' : '登录 QuestCube',
+    show('login', challenge ? (otpMode ? '输入邮箱验证码' : '在此浏览器打开登录链接') : '登录 QuestCube',
       `<div class="cloudRow authChoices"><span id="githubSlot">${githubEnabled ? action('github','使用 GitHub 登录',true) : ''}</span>${action('password','密码登录')}</div>
       <form id="cloudForm">${challenge
-        ? `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
+        ? otpMode ? `<p>已向 <strong>${esc(email)}</strong> 发送验证码。可在手机上查看邮件，在这台设备输入数字。</p>
+          <label>邮箱验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required></label>
+          <button class="primary cloudSubmit" type="submit">验证并登录</button>` : `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
           <p class="cloudState"><strong>只有打开链接的浏览器会登录。</strong><br>在手机上确认，不会让电脑自动登录。</p>
           <p>请用当前浏览器打开最新邮件中的「Confirm」或「Sign in」链接。如果在其他设备用过这条链接，请重新发送一次。</p>
           <p class="cloudNote">邮件只有链接、没有数字验证码是正常的。请勿转发登录链接。</p>
@@ -95,10 +98,10 @@
         : `<p>已有账号请沿用原登录方式。手机已登录时，也可先在手机「账号与同步」设置密码。</p>
           <label>邮箱地址<input type="email" name="email" required autocomplete="email"
             maxlength="254" placeholder="name@example.com" value="${esc(email)}"></label>`}
-        ${challenge ? '' : '<button class="surface cloudSubmit" type="submit">发送登录链接</button>'}
+        ${challenge ? '' : `<button class="surface cloudSubmit" type="submit">${otpMode?'发送验证码':'发送登录链接'}</button>`}
         ${challenge ? `<div class="cloudRow">${action('change','换个邮箱')}${action('resend','重新发送')}</div>` : ''}
       </form>
-      ${challenge ? '' : note('邮件暂时仅发给项目团队成员。其他用户可以使用 GitHub 登录或继续使用游客模式。')}
+      ${challenge || otpMode ? '' : note('邮件暂时仅发给项目团队成员。其他用户可以使用 GitHub 登录或继续使用游客模式。')}
       ${challenge ? '' : note('登录后，账号中的岗位（含原文、投递进度和备注）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
     checkGitHub();
     const form = $('#cloudForm');
@@ -136,9 +139,9 @@
       challenge = true;
       resendAt = Date.now() + 60000;
       if (ownDialog()) login();
-      else notify('请查看登录邮件');
+      else notify(otpMode ? '请查看邮箱验证码' : '请查看登录邮件');
     } catch (e) {
-      error(e.code === 'over_email_send_rate_limit' ? '邮件发送额度已用完，当前项目每小时最多发 2 封。请稍后再试，或使用已绑定的 GitHub 或密码登录。' :
+      error(!otpMode && e.code === 'over_email_send_rate_limit' ? '邮件发送额度已用完，当前项目每小时最多发 2 封。请稍后再试，或使用已绑定的 GitHub 或密码登录。' :
         e.status === 429 ? '当前发信或验证次数已达上限。请先查收最新邮件，若仍无法登录，请稍后再试。' :
         e.code === 'email_address_not_authorized' ? '当前发信服务只允许项目团队邮箱收信。已有账号可用密码登录。' :
         !e.status || e.status >= 500 ? '登录服务暂时无法连接，请检查网络后重试。' :
@@ -161,7 +164,7 @@
       <label>${setting ? '新密码（至少 12 个字符）' : 'QuestCube 密码'}<input type="password" name="password" required
         autocomplete="${setting ? 'new-password' : 'current-password'}" ${setting ? 'minlength="12"' : ''}></label>
       ${setting ? '<label>再次输入新密码<input type="password" name="repeat" required autocomplete="new-password"></label>' : ''}
-      <div class="cloudRow">${action(setting ? 'cancel' : 'change',setting ? '返回' : '用邮箱链接登录')}
+      <div class="cloudRow">${action(setting ? 'cancel' : 'change',setting ? '返回' : otpMode ? '用邮箱验证码登录' : '用邮箱链接登录')}
         <button class="primary text" type="submit">${setting ? '保存密码' : '登录'}</button></div>
     </form>`);
     const form = $('#passwordForm'), fields = form.elements;
@@ -193,10 +196,10 @@
       } catch (problem) {
         const msg = problem.status === 429 ? '操作过于频繁，请稍后重试。' :
           !problem.status || problem.status >= 500 ? '暂时无法连接登录服务，请检查网络后重试。' :
-          !setting ? '登录未完成。请核对邮箱和 QuestCube 密码，或改用新的邮箱链接。' :
+          !setting ? '登录未完成。请核对邮箱和 QuestCube 密码，或改用邮箱验证。' :
           problem.code === 'same_password' ? '新密码与当前密码相同。' :
           problem.code === 'weak_password' ? '密码强度不足，请使用更长的独立密码。' :
-          '设置未完成。请使用新的邮箱链接重新验证身份后再试。';
+          '设置未完成。请重新登录并验证身份后再试。';
         if (form.isConnected && ownDialog()) error(msg);
         else notify(msg);
       } finally {
@@ -347,6 +350,7 @@
       await saved;
       dialog.close();
       schedule(0);
+      resumeFeed();
       return;
     }
     if (name === 'guestCopy' || name === 'mergeGuest') {
@@ -385,9 +389,15 @@
     clearInterval(interval);
     dialog.querySelectorAll('input[type=password]').forEach(input => input.value = '');
     if (state === 'waiting') schedule(100);
+    if (active && !dialog.open) resumeFeed();
   });
   window.account = {header, open:summary, save:saveLocal, get writeBlocked() { return active && (leaving || !!space?.blocked); }, get active() { return active; }};
   commands.account = summary;
+  const openHub = typeof setupHub === 'function' && setupHub(client,()=>user);
+  const feedLink = new URLSearchParams(location.search).get('feed');
+  const pendingFeed = 'questcube-feed-after-login';
+  const validFeed = id=>typeof id==='string' && /^[a-f0-9-]{36}$/.test(id);
+  if (validFeed(feedLink)) try { sessionStorage.setItem(pendingFeed,feedLink); } catch {}
   frame();
   async function start() {
     const {data} = await client.auth.getSession().finally(() => {
@@ -405,7 +415,10 @@
       if (leaving || authBusy || session?.user?.id === user?.id) return;
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') location.reload();
     });
-    if (!user) return;
+    if (!user) {
+      if(validFeed(feedLink) && openHub && !dialog.open) openHub(feedLink);
+      return;
+    }
     status('loading');
     const disk = await QuestCloud.cache(url + ':' + user.id);
     space = new QuestCloud.Space({disk, remote:QuestCloud.api(client, user.id), check, apply, status,
@@ -423,6 +436,16 @@
       else clearTimeout(timer);
     });
     await sync();
+    resumeFeed();
+  }
+  function resumeFeed(){
+    if(!openHub || !user || !active || dialog.open) return;
+    let id;
+    try {id=sessionStorage.getItem(pendingFeed);sessionStorage.removeItem(pendingFeed);} catch {id=feedLink;}
+    if(validFeed(id)) {
+      if(feedLink) history.replaceState(null,'',location.pathname);
+      openHub(id);
+    }
   }
   // Avoid carrying an in-progress guest edit into the account on a slow startup.
   const locked = [stage, $('#top'), $('#bottom')];
