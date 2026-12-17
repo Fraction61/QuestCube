@@ -69,6 +69,22 @@ test('no automatic guest upload; first write and clean pull include settings and
   assert.equal(a.row.dirty,false);
   await b.sync();assert.equal(remote.commits,1);
 });
+test('follow-up note, stage history and removal sync both ways, without duplicating old guest jobs',async()=>{
+  const remote=cloud(), a=await device(remote), b=await device(remote);
+  const data=sample(), guest=sample();
+  const tracker=require('../docs/tracker.js');
+  data.jobs[0].progress=tracker.update(data.jobs[0],'interview','2026-12-21','准备作品集','2026-12-17');
+  await a.edit(data); await a.sync(); await b.sync();
+  assert.deepEqual(b.current,data);
+  assert.deepEqual(importGuest(b.current,guest),data);
+  const edited=structuredClone(data);
+  edited.jobs[0].progress.note='另一份笔记';
+  assert.equal(importGuest(data,edited).jobs.length,2);
+  delete b.current.jobs[0].progress;
+  await b.edit(b.current);await b.sync();await a.sync();
+  assert.deepEqual(a.current,guest);
+});
+
 test('concurrent first writes and conflicting copies keep both job references',async()=>{
   const remote=cloud(), a=await device(remote), b=await device(remote);
   await a.edit(sample('甲'));await b.edit(sample('乙'));

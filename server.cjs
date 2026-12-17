@@ -54,7 +54,7 @@ function start() {
     fs.renameSync(store + '.tmp', store);
   }
   if (!publicShare && !fs.existsSync(store)) persist();
-  const assets = new Set(['index.html','mark.svg','style.css','app.js','engine.js','demo.js','excel.js']);
+  const assets = new Set(['index.html','mark.svg','style.css','app.js','tracker.js','engine.js','demo.js','excel.js']);
   const types = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml'};
   const server = http.createServer(async (req, res) => {
     function send(code, body) {

@@ -8,6 +8,12 @@ GitHub Pages 从 `main` 分支的 `/docs` 目录发布；网页源码位于 `doc
 
 本地运行的实习岗位整理网站。导入 Excel 或 CSV 后，可以核对每一行的识别结果、调整筛选条件、勾选岗位，再按发布日期归入月度 3D 魔方。项目采用 [MIT 许可](LICENSE)。
 
+## 投递跟进
+
+首页右下角查看全部正式岗位，也可在岗位展开后直接记录进度。记录「想投、已投递、笔试、面试、已获 Offer、未通过、已放弃」，支持下次跟进日期和备注。列表按照本地日历日显示今天或已逾期的待办，结束后清除跟进日期。不会发送提醒邮件或自动投递。阶段历史保留最近 60 次变化。
+
+每条记录随原岗位保存，跨分类引用同一条进度。备份包含跟进备注，登录状态下跟随账号同步。可在进度编辑页清除记录或用撤销回退。仅当用户明确导入游客库时才复制游客记录到账号。
+
 ## 网页版登录与同步
 
 - 右上角账号按钮或设置 → 账号与同步。使用邮箱一次性链接验证，换设备时在目标浏览器打开邮件链接。内置发信服务仅向项目团队邮箱发送测试邮件；向公众开放需先在 Supabase 配置自有 SMTP。若使用数字验证码，在 Confirm sign up 与 Magic link or OTP 两个模板中加入 `{{ .Token }}`，同时更新登录页的发信说明。不要为了开放注册而关闭邮箱验证或添加陌生团队成员。
@@ -16,7 +22,7 @@ GitHub Pages 从 `main` 分支的 `/docs` 目录发布；网页源码位于 `doc
 - 首次使用可新建空库或将本机游客库复制到账号，游客库不会被覆盖。新设备存在游客数据时可通过「导入游客数据」追加。账号会同步岗位（含原文、来源与投递信息）、布局、配色、回收站和筛选条件，单份快照上限 8 MiB。撤销记录、浏览动作不单独同步。
 - 账号缓存使用分账号的 IndexedDB。断网编辑后重新联网会尝试上传，主页在前台约每 20 秒检查新版本。同步冲突时可保留两版或下载备份后替换。恢复备份会覆盖当前空间，登录中还会同步至其他设备。共享电脑请确认已同步再退出，并留意游客数据和下载的备份仍在本机。
 - 部署新项目：用 SQL Editor 运行 `supabase/questcube.sql`，启用邮箱验证、设置正式站点 URL，将项目 URL 和 **publishable** key 写入 `docs/cloud-config.js`，同步调整 index.html 的 connect-src 以及离线缓存清单。请勿向浏览器提供 secret、service_role 或数据库密码。缺少配置时只启用游客模式。前端使用随附的 Supabase JS 2.120.1（MIT）。
-- 测试：`node --test tests/core.test.cjs tests/cloud.test.cjs tests/backup.test.cjs`。本地 Node/Python 版本仍为纯本机模式。
+- 测试：`node --test tests/core.test.cjs tests/cloud.test.cjs tests/backup.test.cjs tests/tracker.test.cjs`。本地 Node/Python 版本仍为纯本机模式。
 
 ## 在 Windows 打开
 

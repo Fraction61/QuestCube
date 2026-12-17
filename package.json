@@ -5,5 +5,5 @@
   "description": "Local-first internship organizer with optional temporary public sharing",
   "license": "MIT",
   "engines": {"node": ">=20"},
-  "scripts": {"start":"node server.cjs", "test":"node --test tests/core.test.cjs tests/cloud.test.cjs tests/backup.test.cjs"}
+  "scripts": {"start":"node server.cjs", "test":"node --test tests/core.test.cjs tests/cloud.test.cjs tests/backup.test.cjs tests/tracker.test.cjs"}
 }

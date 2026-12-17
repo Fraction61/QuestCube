@@ -85,7 +85,16 @@
           c.colors.some((color,i) => i !== color);
       });
     }
-    const next = combine(primary, guest);
+    // Reimporting a pre-tracking guest library should not clone every tracked job.
+    // If both sides contain distinct notes, keep both versions as usual.
+    const known = new Map(primary.jobs.map(j => [j.id, j]));
+    const jobs = guest.jobs.map(j => {
+      const old = known.get(j.id);
+      if (!old?.progress || j.progress) return j;
+      const {progress, ...original} = old;
+      return JSON.stringify(original) === JSON.stringify(j) ? old : j;
+    });
+    const next = combine(primary, {...guest, jobs});
     if (!account.jobs.length && guest.jobs.length && guest.cubes.some(c => c.id === guest.active)) {
       const imported = next.cubes.find(c => c.id === guest.active && !primary.cubes.some(p => p.id === c.id));
       if (imported) next.active = imported.id;

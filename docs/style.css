@@ -1754,6 +1754,11 @@ input[type='checkbox'] {
 .cloudSubmit { width: 100%; margin: 18px 0 5px; min-height: 44px; }
 .cloudRow { display: flex; gap: 9px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
 .cloudRow button { padding: 9px 12px; font-size: 14px; }
+.authChoices { justify-content: flex-start; }
+.authChoices #githubSlot { flex: 1; }
+.authChoices #githubSlot:empty { display: none; }
+.authChoices button { min-height: 44px; }
+.authChoices #githubSlot button { width: 100%; }
 .cloudBottom { justify-content: space-between; padding-top: 15px; border-top: 1px solid var(--line); }
 .accountIdentity { display: flex; gap: 12px; align-items: center; }
 .accountIdentity svg { flex: none; padding: 10px; width: 44px; height: 44px; color: #5377c3; background: #eef4ff; border-radius: 14px; }
@@ -1790,3 +1795,79 @@ input[type='checkbox'] {
 .backupPanel summary { color: #4969a7; margin-top: 10px; }
 #backupDetails textarea, #pastedBackup { font: 13px/1.5 Consolas, monospace; user-select: text; resize: vertical; }
 .toolbar:has([data-act="pasteRestore"]) { flex-wrap: wrap; }
+
+/* Application tracking */
+.followTools { gap: 12px; }
+.progressButton { gap: 7px; min-height: 42px; color: #355995; white-space: nowrap; }
+.progressButton b { border-radius: 12px; background: #b44e38; color: white; padding: 1px 6px; font-size: 12px; }
+.cellStatus { width: 8px; height: 8px; position: absolute; inset: 7px 7px auto auto; background: white; border-radius: 100%; box-shadow: 0 0 0 2px #263d6a38; }
+.progressDialog { width: min(720px, 95vw); }
+.progressDialog .modalTitle { margin-bottom: 8px; }
+.progressBar, .progressSearch, .progressItem, .progressTabs, .dateShortcuts, .progressHistory li, .progressEmpty > div {
+  display: flex; align-items: center; gap: 10px;
+}
+.progressBar { font-size: 13px; justify-content: space-between; color: #5c6e88; }
+.progressBar small { white-space: nowrap; }
+.progressTabs { flex-wrap: wrap; margin: 18px 0 14px; gap: 6px; }
+.progressTabs button { color: #50617d; background: #f2f5fa; font-size: 13px; border-radius: 9px; padding: 8px 10px; gap: 6px; }
+.progressTabs button[aria-pressed="true"] { color: #fff; background: #486ab0; }
+.progressTabs button:hover:not([aria-pressed="true"]) { background: #e5ecfa; }
+.progressSearch { background: #f8fafd; border-radius: 10px; border: 1px solid var(--line); padding: 0 13px; color: #607493; }
+.progressSearch:focus-within { border-color: #88a5df; }
+.progressSearch input[type=search] { background: none; margin: 0; padding-inline: 0; border: none; min-width: 0; box-shadow: none; }
+#trackCount { font-size: 13px; white-space: nowrap; }
+#trackList { max-height: min(49dvh,470px); overflow: auto; scrollbar-width: thin; margin-top: 8px; }
+.progressItem { width: 100%; padding: 13px 7px; text-align: left; border-bottom: 1px solid #edf0f6; }
+.progressItem:last-child { border: 0; }
+.progressItem:focus-visible { outline-offset: -3px; }
+.progressItem:hover { background: #f7faff; }
+.progressItem svg { color: #8293ae; }
+.progressLead { flex: 1; min-width: 0; }
+.progressLead > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.progressLead small, .progressState small { color: #60708b; font-size: 13px; margin-top: 2px; }
+.progressLead .progressMemo { color: #4766a2; }
+.progressState { display: grid; justify-items: end; }
+.progressState b { font-size: 12px; font-weight: 600; color: #4465a0; padding: 4px 9px; background: #eaf0ff; border-radius: 6px; }
+.progressState b:is([data-step=none],[data-step=rejected],[data-step=withdrawn]) { color: #627089; background: #f0f3f7; }
+.progressState b:is([data-step=interview],[data-step=test]) { color: #745295; background: #f1ecff; }
+.progressState b[data-step=offer] { color: #21735c; background: #dcf5ed; }
+.progressState .urgent { color: #ad4a30; font-weight: 600; }
+.progressEmpty { text-align: center; padding: 30px 6px 22px; }
+.progressEmpty > div { justify-content: center; flex-wrap: wrap; }
+.progressEmpty svg { color: #587bc7; }
+.progressEmpty h3 { font-size: 17px; margin: 10px 0; }
+.progressEmpty p { margin: 10px auto 22px; max-width: 310px; }
+.progressIdentity { padding: 14px 16px; background: #f3f6fc; border-radius: 12px; overflow-wrap: anywhere; }
+.progressIdentity strong { font-size: 16px; }
+.progressIdentity p { margin: 2px 0; color: #5c7091; }
+.progressContact { margin-top: 7px; font-size: 14px; }
+.progressContact a { color: #395f9e; }
+.progressEditor select { display: block; background: #fbfcfe; border: 1px solid #d8dfeb; border-radius: 10px; padding: 10px; margin-top: 6px; width: 100%; }
+.dateShortcuts { gap: 8px; flex-wrap: wrap; margin-top: 9px; }
+.dateShortcuts button { font-size: 13px; color: #415f9a; background: #edf2fb; padding: 6px 10px; border-radius: 8px; }
+.progressHint { color: #5c6e88; margin-bottom: 4px; }
+.progressHistory { padding: 0; margin: 6px 0; font-size: 14px; }
+.progressHistory time { color: #6e7a90; font-variant-numeric: tabular-nums; }
+.progressEditor summary { margin-top: 4px; color: #526689; }
+.progressEditor .actions { margin-top: 10px; }
+.forgetProgress summary { color: #96503d; }
+@media (max-width: 945px) { footer:has(.followTools) .hints { display: none; } }
+@media (max-width: 540px) {
+  .followTools { gap: 5px; }
+  .progressButton { font-size: 13px; padding: 8px 10px; gap: 4px; }
+  .progressDialog, .progressEditor { padding: 16px; max-height: 92dvh; }
+  .progressEditor .actions { bottom: -16px; }
+  .progressTabs { display: grid; grid-template-columns: repeat(3, 1fr); margin: 14px 0 12px; }
+  .progressTabs button { padding: 9px 2px; }
+  .progressItem { gap: 6px; padding-inline: 2px; }
+  .progressBar small { display: none; }
+  .progressSearch input[type=search], .progressEditor :is(select,textarea,input[type=date]) { font-size: 16px; min-width: 0; }
+  .dateShortcuts { gap: 5px; }
+  .dateShortcuts button { padding: 7px 8px; }
+  .cellStatus { inset: 4px 4px auto auto; width: 5px; height: 5px; }
+}
+@media (max-width: 375px) {
+  .progressButton svg { display: none; }
+  footer .tools .plain, footer .round { width: 36px; height: 36px; }
+  .progressButton { min-height: 36px; }
+}

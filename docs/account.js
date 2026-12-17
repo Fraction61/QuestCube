@@ -29,7 +29,7 @@
       if (!response.ok || (await response.json()).external?.github !== true) return;
       githubEnabled = true;
       const slot = $('#githubSlot');
-      if (slot) slot.innerHTML = action('github','使用 GitHub 登录');
+      if (slot) slot.innerHTML = action('github','使用 GitHub 登录',true);
     } catch { /* Email and guest access remain available. */ }
   }
   const check = data => QuestCloud.validate(data, demo.map(j => j.id));
@@ -82,7 +82,8 @@
   function login() {
     clearInterval(interval);
     show('login', challenge ? '在此浏览器打开登录链接' : '登录 QuestCube',
-      `<form id="cloudForm">${challenge
+      `<div class="cloudRow authChoices"><span id="githubSlot">${githubEnabled ? action('github','使用 GitHub 登录',true) : ''}</span>${action('password','密码登录')}</div>
+      <form id="cloudForm">${challenge
         ? `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
           <p class="cloudState"><strong>只有打开链接的浏览器会登录。</strong><br>在手机上确认，不会让电脑自动登录。</p>
           <p>请用当前浏览器打开最新邮件中的「Confirm」或「Sign in」链接。如果在其他设备用过这条链接，请重新发送一次。</p>
@@ -91,19 +92,18 @@
           <details class="otpAlt"><summary>邮件里有数字验证码？</summary><label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code"
             pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的数字" required></label>
           <button class="primary cloudSubmit" type="submit">验证并登录</button></details>`
-        : `<p>手机已经登录？可在手机「账号与同步」设置密码，再用同一邮箱在这里登录。</p>
+        : `<p>已有账号请沿用原登录方式。手机已登录时，也可先在手机「账号与同步」设置密码。</p>
           <label>邮箱地址<input type="email" name="email" required autocomplete="email"
             maxlength="254" placeholder="name@example.com" value="${esc(email)}"></label>`}
-        ${challenge ? '' : '<button class="primary cloudSubmit" type="submit">发送登录链接</button>'}
+        ${challenge ? '' : '<button class="surface cloudSubmit" type="submit">发送登录链接</button>'}
         ${challenge ? `<div class="cloudRow">${action('change','换个邮箱')}${action('resend','重新发送')}</div>` : ''}
       </form>
-      <div class="cloudRow"><span id="githubSlot">${githubEnabled ? action('github','使用 GitHub 登录') : ''}</span>${action('password','密码登录')}</div>
-      ${challenge ? '' : note('邮箱登录暂限项目团队成员。其他用户可继续使用游客模式。')}
-      ${challenge ? '' : note('登录后，账号中的岗位（含原文与投递信息）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
+      ${challenge ? '' : note('邮件暂时仅发给项目团队成员。其他用户可以使用 GitHub 登录或继续使用游客模式。')}
+      ${challenge ? '' : note('登录后，账号中的岗位（含原文、投递进度和备注）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
     checkGitHub();
     const form = $('#cloudForm');
     form.onsubmit = e => { e.preventDefault(); authenticate(form); };
-    if (!challenge) form.querySelector('input').focus();
+    if (!challenge && matchMedia('(pointer: fine)').matches) form.querySelector('input').focus();
     function tick() {
       const resend = form.querySelector('[data-cloud=resend]');
       if (!resend || !form.isConnected) return clearInterval(interval);
@@ -138,7 +138,8 @@
       if (ownDialog()) login();
       else notify('请查看登录邮件');
     } catch (e) {
-      error(e.status === 429 ? '当前发信或验证次数已达上限。请先查收最新邮件，若仍无法登录，请稍后再试。' :
+      error(e.code === 'over_email_send_rate_limit' ? '邮件发送额度已用完，当前项目每小时最多发 2 封。请稍后再试，或使用已绑定的 GitHub 或密码登录。' :
+        e.status === 429 ? '当前发信或验证次数已达上限。请先查收最新邮件，若仍无法登录，请稍后再试。' :
         e.code === 'email_address_not_authorized' ? '当前发信服务只允许项目团队邮箱收信。已有账号可用密码登录。' :
         !e.status || e.status >= 500 ? '登录服务暂时无法连接，请检查网络后重试。' :
         verify ? '验证码无效、已过期或网络异常，请检查后重试。' :
@@ -314,7 +315,7 @@
       const {data, error: problem} = await client.auth.getSession();
       if (problem) return error('暂时无法检查登录状态，请检查网络后重试。');
       if (data.session?.user) return location.reload();
-      return error('当前浏览器尚未登录。请在这里打开最新的登录链接，已使用的链接不能重复使用。');
+      return error('当前浏览器尚未登录。已使用的链接不能重复使用。可在已登录的设备设置密码，再选择「密码登录」。');
     }
     if (name === 'change') { challenge = false; login(); return; }
     if (name === 'resend') return authenticate($('#cloudForm'), true);
@@ -352,7 +353,7 @@
       const guest = check(JSON.parse(localStorage.getItem(dataKey)));
       if (name === 'guestCopy') {
         show('confirm','导入游客数据', `<p>本机游客空间：${count(guest)}</p>
-          ${note('确认后将复制到当前账号并上传。本机原件保留，已有自定义布局会保留为副本。')}
+          ${note('确认后会将岗位、跟进备注和魔方复制到当前账号并上传。本机原件保留，有差异的记录会保留副本。')}
           <label><input type="checkbox" id="guestFilters"> 同时使用游客库的筛选设置</label>
           <div class="cloudRow">${action('cancel','取消')}${action('mergeGuest','确认导入',true)}</div>`);
         return;
@@ -385,7 +386,7 @@
     dialog.querySelectorAll('input[type=password]').forEach(input => input.value = '');
     if (state === 'waiting') schedule(100);
   });
-  window.account = {header, open:summary, save:saveLocal, get active() { return active; }};
+  window.account = {header, open:summary, save:saveLocal, get writeBlocked() { return active && (leaving || !!space?.blocked); }, get active() { return active; }};
   commands.account = summary;
   frame();
   async function start() {

@@ -32,6 +32,7 @@ for (const dir of ['docs','public']) {
   test(dir + ' file and pasted backups preview counts before mutation, with optional filters',()=>{
     for (const selected of [true,false]) {
       const input = sample();
+      input.jobs[0].progress = {stage:'test',due:'2026-12-21',note:'准备笔试',history:[{stage:'test',day:'2026-12-17'}]};
       const result = restore(dir, '\uFEFF' + JSON.stringify(input), selected);
       assert.match(result.preview,/1 条正式岗位/);
       result.confirm();

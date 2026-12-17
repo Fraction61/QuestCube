@@ -293,7 +293,7 @@ function frame() {
             ['back', '单击空白处返回'],
           ];
   $('#bottom').innerHTML =
-    `<div class="line tools">${button('settings', '导入与筛选设置', 'gear', 'round')}${button('undo', '撤销', 'undo', 'plain', undo.length ? '' : 'disabled')}${button('redo', '重做', 'redo', 'plain', redo.length ? '' : 'disabled')}</div><div class="hints">${hints.map(([k, s]) => `<span>${icon(k, 16)}${s}</span>`).join('<i></i>')}</div>${button('expand', '切换全屏', 'expand', 'round')}`;
+    `<div class="line tools">${button('settings', '导入与筛选设置', 'gear', 'round')}${button('undo', '撤销', 'undo', 'plain', undo.length ? '' : 'disabled')}${button('redo', '重做', 'redo', 'plain', redo.length ? '' : 'disabled')}</div><div class="hints">${hints.map(([k, s]) => `<span>${icon(k, 16)}${s}</span>`).join('<i></i>')}</div><div class="line followTools">${Tracker.footer(db.jobs, layer >= 2 ? job(selected) : null)}${button('expand', '切换全屏', 'expand', 'round')}</div>`;
 }
 function legend() {
   const c = current();
@@ -411,7 +411,8 @@ window.addEventListener(
   { passive: false },
 );
 function matches(j, q) {
-  const str = Object.values(j).join(' ').toLowerCase();
+  const progress = Tracker.read(j);
+  const str = [...Object.values(j), Tracker.stages[progress.stage], progress.note].join(' ').toLowerCase();
   return q
     .trim()
     .toLowerCase()
@@ -461,7 +462,7 @@ function grid() {
     const id = ids[i],
       j = job(id);
     return j
-      ? `<button class="cell" data-id="${esc(id)}" ${j.demo && current().id !== 'demo' ? 'data-demo="true"' : ''} style="--bg:${color(face, 'main', j)}" title="${esc(j.company + ' · ' + j.city + ' · ' + j.field)}">${label(j)}</button>`
+      ? `<button class="cell" data-id="${esc(id)}" ${j.demo && current().id !== 'demo' ? 'data-demo="true"' : ''} style="--bg:${color(face, 'main', j)}" title="${esc(j.company + ' · ' + j.city + ' · ' + j.field + (j.progress ? ' · ' + Tracker.stages[Tracker.read(j).stage] : ''))}">${j.progress ? `<b class="cellStatus" aria-label="${Tracker.stages[Tracker.read(j).stage]}"></b>` : ''}${label(j)}</button>`
       : `<button class="cell empty" aria-label="空格，右键导入" data-empty="${i}"></button>`;
   }).join('');
   const s = $('#slider');
@@ -986,7 +987,7 @@ function showMenu(e) {
   const f = side ? Number(side.dataset.face) : face,
     id = tile ? (layer === 2 ? selected : tile.dataset.id) : null;
   context = { f, id };
-  menu.innerHTML = `<div class="menuTitle">${esc(faceName(f))} · 更换面颜色</div><div class="colors">${palette.map(([name, h, s, l], i) => `<button aria-label="${name}" title="${name}" data-color="${i}" style="background:hsl(${h} ${s}% ${l}%)">${current().colors[f] === i ? icon('check', 14) : ''}</button>`).join('')}</div><hr>${id ? button('copy', '复制', 'copy', 'text') + button('cut', '剪切', 'cut', 'text') : ''}${button('paste', '粘贴', 'paste', 'text', clip ? '' : 'disabled')}${button('import', '导入岗位', 'plus', 'text')}${id ? button('delete', '从本面删除', 'delete', 'text danger') : ''}`;
+  menu.innerHTML = `<div class="menuTitle">${esc(faceName(f))} · 更换面颜色</div><div class="colors">${palette.map(([name, h, s, l], i) => `<button aria-label="${name}" title="${name}" data-color="${i}" style="background:hsl(${h} ${s}% ${l}%)">${current().colors[f] === i ? icon('check', 14) : ''}</button>`).join('')}</div><hr>${id && !job(id)?.demo ? button('trackMenu','记录进度','calendar','text') : ''}${id ? button('copy', '复制', 'copy', 'text') + button('cut', '剪切', 'cut', 'text') : ''}${button('paste', '粘贴', 'paste', 'text', clip ? '' : 'disabled')}${button('import', '导入岗位', 'plus', 'text')}${id ? button('delete', '从本面删除', 'delete', 'text danger') : ''}`;
   menu.hidden = false;
   menu.style.left = Math.max(6, Math.min(e.clientX, innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top = Math.max(6, Math.min(e.clientY, innerHeight - menu.offsetHeight - 8)) + 'px';
@@ -1017,7 +1018,7 @@ function paste() {
 function help() {
   modal(
     '使用帮助',
-    `<div class="guide"><h3>账号与同步</h3><p>点击右上角头像，通过邮箱链接登录。首次使用请选择导入本机游客数据或新建空库。换设备时用同一邮箱登录，等待显示「已同步」。若出现冲突，请点头像选择保留版本。有未同步的更改时，请勿清除浏览器数据。</p><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间格查看岗位名称和薪资。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理魔方与岗位</h3><p>双击空白处打开魔方库，长按魔方可移入回收站，在回收站可以恢复，也可点撤销返回上一步。点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+    `<div class="guide"><h3>账号与同步</h3><p>点击右上角头像，可使用 GitHub 登录，已有账号也可以使用密码登录。首次使用请选择导入本机游客数据或新建空库。换设备时用同一邮箱登录，等待显示「已同步」。若出现冲突，请点头像选择保留版本。有未同步的更改时，请勿清除浏览器数据。</p><h3>投递跟进</h3><p>右下角的「投递跟进」汇总所有正式岗位。选择岗位记录阶段、日期和备注，今天到期和逾期的事项会排在前面。正在查看某个岗位时，从右下角直接更新进度。进度可撤销，跟进日期只在站内提醒。</p><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间格查看岗位名称和薪资。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理魔方与岗位</h3><p>双击空白处打开魔方库，长按魔方可移入回收站，在回收站可以恢复，也可点撤销返回上一步。点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
   );
 }
 const checks = (a, checked, cls) =>
@@ -1061,7 +1062,7 @@ function settings() {
   const count = db.jobs.filter((j) => !jobNames(j).length).length;
   modal('导入与筛选', `<div class="toolbar">${button('excel', '导入 Excel', 'sheet', 'surface text')}${button('manual','粘贴岗位','plus','surface text')}${button('pending',`待分类 ${count}`,'library','surface text')}</div>
     ${filterControls(db.cfg)}<p class="note">保存后用于表格预览和月度魔方分类。已有岗位会保留。</p>
-    <div class="toolbar">${window.account ? button('account','账号与同步','person','surface text') : ''}${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}${button('pasteRestore','粘贴恢复','','surface text')}</div>
+    <div class="toolbar">${window.account ? button('account','账号与同步','person','surface text') : ''}${button('tracker','投递跟进','calendar','surface text')}${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}${button('pasteRestore','粘贴恢复','','surface text')}</div>
     ${actions('保存设置','saveCfg','close')}`);
   categoryEditor();
 }
@@ -1175,7 +1176,7 @@ function backup(snapshot = db, next = null) {
       <button type="button" class="surface" id="copyJson">复制备份</button></div>
     <details id="backupDetails"><summary>无法下载？展开查看备份文本</summary>
       <textarea aria-label="备份 JSON" rows="5" readonly spellcheck="false"></textarea></details>
-    <p>备份含岗位原文和投递信息，不含登录凭据。请妥善保存，不要发到聊天或公开网页。</p>
+    <p>备份含岗位原文、投递信息和跟进备注，不含登录凭据。请妥善保存，不要发到聊天或公开网页。</p>
     <div class="actions">${button(fromAccount ? 'account' : 'settings','返回','','surface text')}${next ? button('savedBackup','已保存，继续','','primary text') : button('close','完成','','primary text')}</div>
     </div>`, '', 'backupDialog');
   const feedback = $('#backupFeedback'), details = $('#backupDetails');
@@ -1285,6 +1286,9 @@ async function pull() {
   } catch { online = false; }
 }
 const commands = {
+  tracker: () => progressList(),
+  trackOne: () => progressEdit(selected),
+  trackMenu: () => progressEdit(context.id),
   prevGroup: () => changePage(-1),
   nextGroup: () => changePage(1),
   home,
@@ -1465,6 +1469,20 @@ stage.addEventListener('mouseover', (e) => {
 save();
 render();
 const startup = pull();
+// Refresh dates after midnight without interrupting a form or resetting the cube.
+let shownDay = Tracker.day();
+function refreshFollowDay() {
+  if (document.hidden || shownDay === Tracker.day()) return;
+  shownDay = Tracker.day();
+  frame();
+  if (dialog.open && dialog.classList.contains('progressDialog') && $('#trackSearch')) {
+    const field = $('#trackSearch'), focused = document.activeElement === field;
+    progressList({filter:$('.progressTabs [aria-pressed=true]').dataset.scope, term:field.value, scroll:0});
+    if (focused) $('#trackSearch').focus();
+  }
+}
+document.addEventListener('visibilitychange', refreshFollowDay);
+setInterval(refreshFollowDay, 60000);
 
 function restore() {
   const picker = document.createElement('input');
