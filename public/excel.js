@@ -135,6 +135,7 @@ document.addEventListener('drop',event=>{
 });
 
 function importJobs(jobs, cfg) {
+  if (guestReadFailed && !window.account?.active) return notice('本机游客库读取失败，已停止导入以保护原数据。');
   const snapshot = JSON.stringify(db);
   const groups = new Map();
   for (const j of jobs) {
@@ -173,7 +174,7 @@ function importJobs(jobs, cfg) {
 
 // Apply a locally prepared batch once per browser, including across reloads after Undo.
 startup.then(batch => {
-  if (!batch?.id || !batch.rows?.length) return;
+  if (guestReadFailed || !batch?.id || !batch.rows?.length) return;
   const key = dataKey + '-import-' + batch.id;
   if (localStorage.getItem(key)) return;
   const jobs = Engine.preview(batch.rows, db.cfg, db.jobs, '').filter(r => !r.reason).map(r => r.job);

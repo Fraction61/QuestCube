@@ -71,6 +71,28 @@
     return result;
   }
 
+  // Import into an untouched monthly placeholder without hiding new jobs in a copy.
+  // Preserve renamed, recolored, rearranged, and recycled cubes.
+  function importGuest(account, guest) {
+    const primary = structuredClone(account);
+    if (!account.jobs.length && guest.jobs.length) {
+      primary.cubes = primary.cubes.filter(c => {
+        const month = /^(\d{4})-(\d{2})$/.exec(c.id);
+        if (!month || !guest.cubes.some(g => g.id === c.id && !g.custom)) return true;
+        return c.name !== month[1] + ' 年 ' + Number(month[2]) + ' 月' ||
+          Object.keys(c).some(key => !['id','name','colors','faces'].includes(key)) ||
+          c.faces.length !== 6 || c.faces.some(face => face.length) ||
+          c.colors.some((color,i) => i !== color);
+      });
+    }
+    const next = combine(primary, guest);
+    if (!account.jobs.length && guest.jobs.length && guest.cubes.some(c => c.id === guest.active)) {
+      const imported = next.cubes.find(c => c.id === guest.active && !primary.cubes.some(p => p.id === c.id));
+      if (imported) next.active = imported.id;
+    }
+    return next;
+  }
+
   // IndexedDB transactions serialize writes from tabs. A stale tab may never
   // overwrite a more recent offline edit, including after sign out.
   async function cache(key) {
@@ -241,7 +263,7 @@
     }
   }
 
-  const exported = {Space, validate, combine, cache, api};
+  const exported = {Space, validate, combine, importGuest, cache, api};
   if (typeof module === 'object') module.exports = exported;
   else root.QuestCloud = exported;
 })(globalThis);

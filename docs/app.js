@@ -59,7 +59,20 @@ const cats = Engine.categories,
   dataKey = 'interncube-store-v1',
   demo = samples(),
   now = Engine.month();
-let db = JSON.parse(localStorage.getItem(dataKey) || 'null') || {
+let guestReadFailed = false;
+function readGuest(suffix = '') {
+  try {
+    const value = JSON.parse(localStorage.getItem(dataKey + suffix) || 'null');
+    if (suffix) return Array.isArray(value) ? value : [];
+    if (value !== null && (!Array.isArray(value.cubes) || !Array.isArray(value.jobs) || !value.cfg))
+      throw Error('invalid');
+    return value;
+  } catch {
+    if (!suffix) guestReadFailed = true;
+    return suffix ? [] : null;
+  }
+}
+let db = readGuest() || {
   cubes: [],
   jobs: [],
   cfg: { categories: [], cities: '', companies: '' },
@@ -69,7 +82,9 @@ function cleanConfig(cfg) {
   return { categories: Engine.filters(cfg), cities: cfg.cities || '', companies: cfg.companies || '' };
 }
 db.cfg = cleanConfig(db.cfg);
-if (Engine.sanitize && Array.isArray(db.jobs)) db.jobs = db.jobs.map(Engine.sanitize);
+// Migrate older libraries only once. Preserve confirmed edits and restored records verbatim.
+if (!db.recordsVersion && Engine.sanitize) db.jobs = db.jobs.map(Engine.sanitize);
+db.recordsVersion = 1;
 const mkCube = (id, name) => ({ id, name, faces: cats.map(() => []), colors: [0, 1, 2, 3, 4, 5] });
 const namesFor = (c) => c.layout || cats;
 const faceName = (i) => namesFor(current())[i] || '空白面';
@@ -161,8 +176,8 @@ let layer = 0,
   query = '',
   offset = 0,
   clip = null,
-  undo = JSON.parse(localStorage.getItem(dataKey + '-undo') || '[]'),
-  redo = JSON.parse(localStorage.getItem(dataKey + '-redo') || '[]'),
+  undo = readGuest('-undo'),
+  redo = readGuest('-redo'),
   online = false,
   excelReady = false,
   hoverFace = -1,
@@ -175,6 +190,7 @@ function save(content = true) {
     if (content) window.account.save();
     return;
   }
+  if (guestReadFailed) return notify('无法读取游客库，未覆盖原数据。当前修改仅在本页有效，请导出备份。');
   try {
     localStorage.removeItem(dataKey + '-undo');
     localStorage.removeItem(dataKey + '-redo');
@@ -1041,7 +1057,7 @@ function settings() {
   const count = db.jobs.filter((j) => !jobNames(j).length).length;
   modal('导入与筛选', `<div class="toolbar">${button('excel', '导入 Excel', 'sheet', 'surface text')}${button('manual','粘贴岗位','plus','surface text')}${button('pending',`待分类 ${count}`,'library','surface text')}</div>
     ${filterControls(db.cfg)}<p class="note">保存后用于表格预览和月度魔方分类。已有岗位会保留。</p>
-    <div class="toolbar">${window.account ? button('account','账号与同步','person','surface text') : ''}${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}</div>
+    <div class="toolbar">${window.account ? button('account','账号与同步','person','surface text') : ''}${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}${button('pasteRestore','粘贴恢复','','surface text')}</div>
     ${actions('保存设置','saveCfg','close')}`);
   categoryEditor();
 }
@@ -1132,12 +1148,80 @@ function pending() {
     }</div>${button('settings', '返回设置', 'back', 'text surface')}`,
   );
 }
-function backup(snapshot = db) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
-  a.download = 'QuestCube-' + Engine.month() + '.json';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+function backup(snapshot = db, next = null) {
+  // A browser download event is not evidence the user can find the file.
+  // Always leave a direct link and a text fallback in the dialog.
+  const json = JSON.stringify(snapshot, null, 2);
+  const blob = new Blob([json], {type:'application/json;charset=utf-8'});
+  const date = new Date().toISOString().replace(/[-:]/g,'').slice(0,15).replace('T','-');
+  const filename = `QuestCube-${date}Z-${snapshot.jobs.length}jobs.json`;
+  const link = document.createElement('a');
+  link.download = filename;
+  link.textContent = '重新下载';
+  link.className = 'surface backupLink';
+  try { link.href = URL.createObjectURL(blob); } catch { /* text export still works */ }
+  const revoke = () => { if (link.href) URL.revokeObjectURL(link.href); };
+  const fromAccount = dialog.classList.contains('accountDialog');
+  const saveAs = typeof window.showSaveFilePicker === 'function';
+  modal('导出备份', `<div class="backupPanel">
+    <p><strong>${snapshot.cubes.length} 个魔方 · ${snapshot.jobs.length} 个正式岗位 · ${snapshot.trash?.length || 0} 个回收项</strong></p>
+    <p class="backupInfo"><strong>${filename}</strong><br>${Math.ceil(blob.size / 1024)} KB · JSON · ${next ? '即将被替换的版本' : window.account?.active ? '账号空间' : '本机游客空间'}</p>
+    <p id="backupFeedback" role="status" aria-live="polite"></p>
+    <div id="backupActions">${saveAs ? '<button type="button" class="primary" id="saveAsFile">另存为…</button>' : ''}
+      <button type="button" class="surface" id="copyJson">复制备份</button></div>
+    <details id="backupDetails"><summary>无法下载？展开查看备份文本</summary>
+      <textarea aria-label="备份 JSON" rows="5" readonly spellcheck="false"></textarea></details>
+    <p>备份含岗位原文和投递信息，不含登录凭据。请妥善保存，不要发到聊天或公开网页。</p>
+    <div class="actions">${button(fromAccount ? 'account' : 'settings','返回','','surface text')}${next ? button('savedBackup','已保存，继续','','primary text') : button('close','完成','','primary text')}</div>
+    </div>`, '', 'backupDialog');
+  const feedback = $('#backupFeedback'), details = $('#backupDetails');
+  if (next) $('[data-act=savedBackup]').onclick = next;
+  const area = details.querySelector('textarea');
+  area.value = json;
+  const manual = () => { details.open = true; area.focus(); area.select(); };
+  const hint = '请到浏览器的下载记录或系统「下载」文件夹查找。若没有文件，可用下方其他方式保存。';
+  if (link.href) {
+    $('#backupActions').prepend(link);
+    link.onclick = () => { feedback.textContent = '已请求下载。' + hint; };
+    try { link.click(); } catch { feedback.textContent = '下载被阻止。请另存为文件，或复制备份。'; }
+  } else feedback.textContent = '此浏览器不支持直接下载，请复制备份或选择另存为。';
+  // Do not release a blob while a slow system download dialog is open.
+  const cleanup = () => {
+    dialog.removeEventListener('close', cleanup);
+    observer.disconnect();
+    setTimeout(revoke, 60000);
+  };
+  const observer = new MutationObserver(() => { if (!details.isConnected) cleanup(); });
+  observer.observe(dialog, {childList:true});
+  dialog.addEventListener('close', cleanup);
+  if (saveAs) $('#saveAsFile').onclick = async () => {
+    try {
+      const handle = await window.showSaveFilePicker({suggestedName:filename,
+        types:[{description:'QuestCube 备份',accept:{'application/json':['.json']}}]});
+      const file = await handle.createWritable();
+      await file.write(blob);
+      await file.close();
+      if ((await handle.getFile()).size !== blob.size) throw Error('size');
+      feedback.textContent = '已保存并核对文件大小：' + handle.name;
+    } catch (e) {
+      feedback.textContent = e.name === 'AbortError' ? '已取消另存为。' : '此浏览器无法另存为，请尝试重新下载或复制备份。';
+    }
+  };
+  $('#copyJson').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(json);
+      feedback.textContent = '已复制。请保存到私密文档，或在另一台设备的设置中选择「粘贴恢复」。';
+    } catch {
+      manual();
+      feedback.textContent = '已选中备份文本。请按 Ctrl+C 或长按复制。';
+    }
+  };
+}
+function pasteRestore() {
+  modal('粘贴恢复', `<label>备份 JSON<textarea rows="7" spellcheck="false" autocomplete="off" id="pastedBackup" placeholder="在这里粘贴完整的 QuestCube 备份"></textarea></label>
+    <p>只在本机解析，确认前不会更改数据。</p>${actions('检查备份', 'checkBackup', 'settings')}`);
+  $('#pastedBackup').focus();
+  $('[data-act=checkBackup]').onclick = () => restoreText($('#pastedBackup').value);
 }
 function notice(s) {
   if (!dialog.open) return notify(s);
@@ -1212,6 +1296,7 @@ const commands = {
   pending,
   backup,
   restore,
+  pasteRestore,
   excel: () => openExcel(),
   close: () => dialog.close(),
   saveCfg,
@@ -1382,54 +1467,69 @@ function restore() {
   picker.type = 'file';
   picker.accept = '.json,application/json';
   picker.onchange = async () => {
-    try {
-      const backup = JSON.parse(await picker.files[0].text());
-      if (window.account?.active) QuestCloud.validate({...backup, trash:backup.trash || [], cfg:db.cfg}, demo.map(j => j.id));
-      const ids = new Set([...demo, ...backup.jobs].map((j) => j.id));
-      if (
-        (!backup.cubes.length && !(backup.trash || []).length && !backup.initialized) ||
-        (backup.cubes.length && !backup.cubes.some((c) => c.id === backup.active)) ||
-        !backup.cubes.every(
-          (c) =>
-            c.faces.length >= 6 &&
-            (!c.layout ||
-              (c.layout.length === c.faces.length && c.layout.every((n) => typeof n === 'string'))) &&
-            c.faces.every((a) => Array.isArray(a) && a.every((id) => ids.has(id))) &&
-            c.colors.length === c.faces.length &&
-            c.colors.every((p) => Number.isInteger(p) && palette[p]),
-        )
-      )
-        throw Error();
-      if (
-        !backup.jobs.every(
-          (j) =>
-            Array.isArray(j.types) &&
-            j.types.every((t) => Number.isInteger(t) && t >= 0 && t < 5) &&
-            typeof j.id === 'string',
-        )
-      )
-        throw Error();
-      modal(
-        '恢复魔方备份',
-        `<p>${window.account?.active ? '将替换账号数据并同步到其他设备。' : ''}将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个在库魔方、${backup.trash?.length || 0} 个回收站魔方和 ${backup.jobs.length} 条正式岗位。当前筛选设置会保留。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
-      );
-      $('[data-act=confirmRestore]').onclick = () => {
-        dialog.close();
-        layer = 0;
-        clip = null;
-        change(() => {
-          db.cubes = backup.cubes;
-          db.jobs = backup.jobs.map(Engine.sanitize);
-          db.trash = Array.isArray(backup.trash) ? backup.trash : [];
-          db.active = backup.active;
-          db.initialized = true;
-          if (db.cubes.length && !db.cubes.some((c) => c.id === Engine.month()) && !db.trash.some((c) => c.id === Engine.month())) monthly(Engine.month());
-        });
-        notify('已恢复，可撤销');
-      };
-    } catch {
-      notice('无法识别这份魔方备份');
-    }
+    if (!picker.files?.length) return;
+    try { restoreText(await picker.files[0].text()); }
+    catch { notice('读取文件失败，请尝试粘贴恢复'); }
   };
   picker.click();
+}
+function restoreText(text) {
+  try {
+    const backup = JSON.parse(text.replace(/^\uFEFF/, '').trim());
+    if (!Array.isArray(backup?.jobs) || !Array.isArray(backup.cubes) ||
+        (backup.trash != null && !Array.isArray(backup.trash))) throw Error();
+    if (window.QuestCloud) QuestCloud.validate({...backup, trash:backup.trash || [], cfg:db.cfg}, demo.map(j => j.id));
+    const ids = new Set([...demo, ...backup.jobs].map((j) => j.id));
+    if (ids.size !== demo.length + backup.jobs.length ||
+        new Set(backup.cubes.map(c => c.id)).size !== backup.cubes.length) throw Error();
+    if (
+      (!backup.cubes.length && !(backup.trash || []).length && !backup.initialized) ||
+      (backup.cubes.length && !backup.cubes.some((c) => c.id === backup.active)) ||
+      ![...backup.cubes, ...(backup.trash || [])].every(
+        (c) =>
+          typeof c.id === 'string' && c.id && typeof c.name === 'string' &&
+          Array.isArray(c.faces) && c.faces.length >= 6 &&
+          (!c.layout ||
+            (c.layout.length === c.faces.length && c.layout.every((n) => typeof n === 'string'))) &&
+          c.faces.every((a) => Array.isArray(a) && a.every((id) => ids.has(id))) &&
+          c.colors.length === c.faces.length &&
+          c.colors.every((p) => Number.isInteger(p) && palette[p]),
+      )
+    )
+      throw Error();
+    if (
+      !backup.jobs.every(
+        (j) =>
+          Array.isArray(j.types) &&
+          j.types.every((t) => Number.isInteger(t) && t >= 0 && t < 5) &&
+          typeof j.id === 'string' && j.id && typeof j.title === 'string',
+      )
+    )
+      throw Error();
+    const cfg = backup.cfg;
+    const hasFilters = Array.isArray(cfg?.categories) && cfg.categories.every(n => typeof n === 'string') &&
+      typeof cfg.cities === 'string' && typeof cfg.companies === 'string';
+    modal(
+      '恢复魔方备份',
+      `<p>${window.account?.active ? '将替换账号数据并同步到其他设备。' : ''}将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个在库魔方、${backup.trash?.length || 0} 个回收站魔方和 ${backup.jobs.length} 条正式岗位。默认保留当前筛选设置。</p>${hasFilters ? '<label><input id="restoreFilters" type="checkbox"> 同时恢复备份中的筛选设置</label>' : ''}${actions('恢复备份', 'confirmRestore', 'settings')}`,
+    );
+    $('[data-act=confirmRestore]').onclick = () => {
+      dialog.close();
+      layer = 0;
+      clip = null;
+      change(() => {
+        db.cubes = backup.cubes;
+        db.jobs = backup.jobs;
+        db.recordsVersion = 1;
+        if (hasFilters && $('#restoreFilters').checked) db.cfg = cleanConfig(cfg);
+        db.trash = Array.isArray(backup.trash) ? backup.trash : [];
+        db.active = backup.active;
+        db.initialized = true;
+        if (db.cubes.length && !db.cubes.some((c) => c.id === Engine.month()) && !db.trash.some((c) => c.id === Engine.month())) monthly(Engine.month());
+      });
+      notify('已恢复，可撤销');
+    };
+  } catch {
+    notice('无法识别备份。请确认是完整的 QuestCube JSON，当前数据未替换。');
+  }
 }

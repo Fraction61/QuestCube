@@ -1738,3 +1738,15 @@ input[type='checkbox'] {
   .excelDialog:has(.excelScroll) #dropFile { padding: 8px; }
   .excelDialog:has(.excelScroll) #dropFile svg, .excelDialog:has(.excelScroll) #dropFile span { display: none; }
 }
+
+.backupPanel .backupInfo, .backupPanel #backupFeedback {
+  overflow-wrap: anywhere; background: #f1f5fc; color: #3d557f;
+  border-radius: 12px; padding: 12px 14px; font-size: 14px;
+}
+.backupPanel #backupFeedback { background: #eff8f5; color: #286b59; }
+#backupActions { display: flex; gap: 10px; flex-wrap: wrap; }
+#backupActions > * { padding: 9px 14px; flex: 1 0 auto; }
+.backupLink { text-align: center; text-decoration: none; cursor: pointer; }
+.backupPanel summary { color: #4969a7; margin-top: 10px; }
+#backupDetails textarea, #pastedBackup { font: 13px/1.5 Consolas, monospace; user-select: text; resize: vertical; }
+.toolbar:has([data-act="pasteRestore"]) { flex-wrap: wrap; }

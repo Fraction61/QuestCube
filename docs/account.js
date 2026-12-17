@@ -7,9 +7,31 @@
   const {url, publishableKey} = window.QuestCubeConfig || {};
   if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) ||
       !/^sb_publishable_[\w-]+$/.test(publishableKey) || !window.supabase || !window.QuestCloud) return;
+  // Capture the outcome before the SDK consumes the URL. Never display its raw parameters.
+  const callback = (() => {
+    const hash = new URLSearchParams(location.hash.slice(1)), query = new URLSearchParams(location.search);
+    const code = hash.get('error_code') || query.get('error_code');
+    const failed = Boolean(code || hash.has('error') || query.has('error'));
+    if (!failed && !hash.has('access_token')) return null;
+    for (const key of ['error','error_code','error_description','error_uri']) query.delete(key);
+    return {failed, expired:code === 'otp_expired', path:location.pathname + (query.size ? '?' + query : '')};
+  })();
   const client = supabase.createClient(url, publishableKey, {
     auth: {detectSessionInUrl:true, storageKey:'questcube-auth-' + new URL(url).hostname},
   });
+  let githubEnabled = false;
+  async function checkGitHub() {
+    if (githubEnabled) return;
+    try {
+      const response = await fetch(url + '/auth/v1/settings', {
+        headers:{apikey:publishableKey}, cache:'no-store', signal:AbortSignal.timeout(6000)
+      });
+      if (!response.ok || (await response.json()).external?.github !== true) return;
+      githubEnabled = true;
+      const slot = $('#githubSlot');
+      if (slot) slot.innerHTML = action('github','使用 GitHub 登录');
+    } catch { /* Email and guest access remain available. */ }
+  }
   const check = data => QuestCloud.validate(data, demo.map(j => j.id));
   const labels = {
     guest:'登录', first:'选择数据', loading:'正在连接', syncing:'同步中', pending:'待同步',
@@ -30,7 +52,9 @@
     ok:'在另一台设备上用同一邮箱登录，即可继续使用。',
     pending:'更改正在保存到本机，联网后自动同步。',
   };
+  let prompted = false;
   let user, space, active = false, state = 'guest', timer, syncTask, leaving = false;
+  const guestCount = guestReadFailed ? 0 : db.jobs.length;
   let email = '', challenge = false, resendAt = 0, interval, panel = '', authBusy = false;
   const header = () => `<button data-act="account" class="accountBtn surface" data-status="${state}"
     aria-label="账号与同步：${labels[state]}" title="${labels[state]}">${icon('person',18)}<span>${labels[state]}</span><b></b></button>`;
@@ -67,14 +91,16 @@
           <details class="otpAlt"><summary>邮件里有数字验证码？</summary><label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code"
             pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的数字" required></label>
           <button class="primary cloudSubmit" type="submit">验证并登录</button></details>`
-        : `<p>每台设备需单独登录。请在当前浏览器打开邮件中的一次性链接。</p>
+        : `<p>手机已经登录？可在手机「账号与同步」设置密码，再用同一邮箱在这里登录。</p>
           <label>邮箱地址<input type="email" name="email" required autocomplete="email"
             maxlength="254" placeholder="name@example.com" value="${esc(email)}"></label>`}
         ${challenge ? '' : '<button class="primary cloudSubmit" type="submit">发送登录链接</button>'}
         ${challenge ? `<div class="cloudRow">${action('change','换个邮箱')}${action('resend','重新发送')}</div>` : ''}
       </form>
+      <div class="cloudRow"><span id="githubSlot">${githubEnabled ? action('github','使用 GitHub 登录') : ''}</span>${action('password','密码登录')}</div>
       ${challenge ? '' : note('邮箱登录暂限项目团队成员。其他用户可继续使用游客模式。')}
       ${challenge ? '' : note('登录后，账号中的岗位（含原文与投递信息）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
+    checkGitHub();
     const form = $('#cloudForm');
     form.onsubmit = e => { e.preventDefault(); authenticate(form); };
     if (!challenge) form.querySelector('input').focus();
@@ -113,6 +139,8 @@
       else notify('请查看登录邮件');
     } catch (e) {
       error(e.status === 429 ? '当前发信或验证次数已达上限。请先查收最新邮件，若仍无法登录，请稍后再试。' :
+        e.code === 'email_address_not_authorized' ? '当前发信服务只允许项目团队邮箱收信。已有账号可用密码登录。' :
+        !e.status || e.status >= 500 ? '登录服务暂时无法连接，请检查网络后重试。' :
         verify ? '验证码无效、已过期或网络异常，请检查后重试。' :
         '暂时无法发送邮件，请检查邮箱或网络。若持续失败，请联系管理员检查发信配置。');
     } finally {
@@ -120,6 +148,64 @@
       submit.textContent = text;
       form.querySelectorAll('button').forEach(b => b.disabled = false);
     }
+  }
+  function passwordForm(setting) {
+    clearInterval(interval);
+    const title = setting ? '设置登录密码' : '密码登录';
+    show('password', title, `<form id="passwordForm" method="post">
+      ${note(setting ? '为当前 QuestCube 账号设置或更换密码，其他设备可用同一邮箱和此密码登录。请使用独立密码。'
+        : '如果已在手机登录，请先在手机的「账号与同步」中设置登录密码，再回到此处登录。')}
+      <label>邮箱地址<input type="email" name="email" autocomplete="username" required maxlength="254"
+        value="${esc(setting ? user.email : email)}" ${setting ? 'readonly' : ''}></label>
+      <label>${setting ? '新密码（至少 12 个字符）' : 'QuestCube 密码'}<input type="password" name="password" required
+        autocomplete="${setting ? 'new-password' : 'current-password'}" ${setting ? 'minlength="12"' : ''}></label>
+      ${setting ? '<label>再次输入新密码<input type="password" name="repeat" required autocomplete="new-password"></label>' : ''}
+      <div class="cloudRow">${action(setting ? 'cancel' : 'change',setting ? '返回' : '用邮箱链接登录')}
+        <button class="primary text" type="submit">${setting ? '保存密码' : '登录'}</button></div>
+    </form>`);
+    const form = $('#passwordForm'), fields = form.elements;
+    (fields.email.value ? fields.password : fields.email).focus();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (authBusy) return;
+      if (setting && fields.password.value !== fields.repeat.value) return error('两次输入的密码不一致。');
+      if (!setting) email = fields.email.value.trim();
+      authBusy = true;
+      const submit = form.querySelector('[type=submit]');
+      const label = submit.textContent;
+      submit.textContent = setting ? '正在保存…' : '正在登录…';
+      form.querySelectorAll('button,input').forEach(b => b.disabled = true);
+      error('');
+      try {
+        const result = setting
+          ? await client.auth.updateUser({password:fields.password.value})
+          : await client.auth.signInWithPassword({email,password:fields.password.value});
+        if (result.error) throw result.error;
+        if (!setting) {
+          if (!result.data?.session) throw Error();
+          return location.reload();
+        }
+        if (ownDialog() && form.isConnected) {
+          show('saved', '密码已保存', `<p>在其他设备打开 QuestCube，选择「登录」→「密码登录」，输入同一邮箱和新密码即可。</p>
+            <div class="cloudRow">${action('cancel','完成',true)}</div>`);
+        } else notify('密码已保存');
+      } catch (problem) {
+        const msg = problem.status === 429 ? '操作过于频繁，请稍后重试。' :
+          !problem.status || problem.status >= 500 ? '暂时无法连接登录服务，请检查网络后重试。' :
+          !setting ? '登录未完成。请核对邮箱和 QuestCube 密码，或改用新的邮箱链接。' :
+          problem.code === 'same_password' ? '新密码与当前密码相同。' :
+          problem.code === 'weak_password' ? '密码强度不足，请使用更长的独立密码。' :
+          '设置未完成。请使用新的邮箱链接重新验证身份后再试。';
+        if (form.isConnected && ownDialog()) error(msg);
+        else notify(msg);
+      } finally {
+        fields.password.value = '';
+        if (setting) fields.repeat.value = '';
+        submit.textContent = label;
+        form.querySelectorAll('button,input').forEach(b => b.disabled = false);
+        authBusy = false;
+      }
+    };
   }
   function summary() {
     if (!user) return login();
@@ -138,12 +224,13 @@
         <div class="cloudRow">${action('cloud','使用云端')}${action('local','使用本机')}${action('both','合并两份',true)}</div>`;
     } else {
       body = `${active ? `<p>${count(db)}</p>${last ? note('上次云端保存：' + new Date(last).toLocaleString('zh-CN')) : ''}` : ''}
+        ${active && !db.jobs.length && guestCount ? note('账号暂无正式岗位，本浏览器的游客库有 ' + guestCount + ' 条。选择「导入游客数据」并确认后才会上传。') : ''}
         <div class="cloudRow">${active ? action('guestCopy','导入游客数据') : ''}
           ${space?.blocked ? action('reload','刷新页面') : action('sync','立即同步',true)}</div>`;
     }
     show('summary','账号与同步', badge +
       `<p role="status" class="cloudState" data-status="${state}">${tips[state] || labels[state] + '…'}</p>${body}
-      <div class="cloudRow cloudBottom">${action('backup','导出当前备份')}${action('logout','退出登录')}</div>`);
+      <div class="cloudRow cloudBottom">${action('backup','导出当前备份')}${user.email ? action('setPassword','设置登录密码') : ''}${action('logout','退出登录')}</div>`);
   }
   function apply(data) {
     active = true;
@@ -172,6 +259,10 @@
       }
       if (state === 'waiting' || space.conflict || space.blocked) return;
       status(space.row?.dirty ? 'pending' : 'ok');
+      if (active && !db.jobs.length && guestCount && !dialog.open && !layer && !prompted) {
+        prompted = true;
+        summary();
+      }
     }).catch(e => {
       if (!leaving) status(space.blocked || (tips[e.message] ? e.message : 'network'));
     }).finally(() => {
@@ -189,8 +280,8 @@
   }
   function confirmChoice(choice) {
     const text = choice === 'cloud' ? '云端将替换本机账号数据。' : '本机将替换当前云端数据，其他设备也会收到这一版。';
-    show('confirm', '确认替换', `<p>${text}将先下载被替换版本的备份，请确认浏览器允许下载。</p>
-      <div class="cloudRow">${action('cancel','取消')}${action('use-'+choice,'备份并替换',true)}</div>`);
+    show('confirm', '确认替换', `<p>${text}请确认已保存刚才导出的备份。</p>
+      <div class="cloudRow">${action('cancel','取消')}${action('use-'+choice,'确认替换',true)}</div>`);
   }
   async function logout() {
     if (leaving) return;
@@ -208,6 +299,17 @@
     }
   }
   async function handle(name) {
+    if (name === 'password' && !user) {
+      email = $('#cloudForm')?.elements.email?.value.trim() || email;
+      return passwordForm(false);
+    }
+    if (name === 'setPassword' && user?.email) return passwordForm(true);
+    if (name === 'github' && githubEnabled && !user) {
+      const result = await client.auth.signInWithOAuth({provider:'github',
+        options:{scopes:'user:email', redirectTo:location.origin + location.pathname}});
+      if (result.error) error('GitHub 登录暂时无法启动，请稍后再试。');
+      return;
+    }
     if (name === 'checkLogin') {
       const {data, error: problem} = await client.auth.getSession();
       if (problem) return error('暂时无法检查登录状态，请检查网络后重试。');
@@ -250,18 +352,21 @@
       const guest = check(JSON.parse(localStorage.getItem(dataKey)));
       if (name === 'guestCopy') {
         show('confirm','导入游客数据', `<p>本机游客空间：${count(guest)}</p>
-          ${note('确认后将复制到当前账号并上传。不同的布局保留为副本，账号的筛选设置不变。')}
+          ${note('确认后将复制到当前账号并上传。本机原件保留，已有自定义布局会保留为副本。')}
+          <label><input type="checkbox" id="guestFilters"> 同时使用游客库的筛选设置</label>
           <div class="cloudRow">${action('cancel','取消')}${action('mergeGuest','确认导入',true)}</div>`);
         return;
       }
-      const next = check(QuestCloud.combine(db, guest));
+      const next = check(QuestCloud.importGuest(db, guest));
+      if ($('#guestFilters').checked) next.cfg = guest.cfg;
       dialog.close();
       change(() => { db = next; });
+      notify('已导入，账号现有 ' + db.jobs.length + ' 条正式岗位。请等待「已同步」。');
       return;
     }
-    if (name === 'cloud' || name === 'local') return confirmChoice(name);
+    if ((name === 'cloud' || name === 'local') && space.conflict)
+      return backup(name === 'cloud' ? db : JSON.parse(space.conflict.payload), () => confirmChoice(name));
     if (['both','use-cloud','use-local'].includes(name) && space.conflict) {
-      if (name !== 'both') backup(name === 'use-cloud' ? db : JSON.parse(space.conflict.payload));
       await space.resolve(name.replace('use-', ''));
       dialog.close();
       status(space.row.dirty ? 'pending' : 'ok');
@@ -277,19 +382,24 @@
   });
   dialog.addEventListener('close', () => {
     clearInterval(interval);
+    dialog.querySelectorAll('input[type=password]').forEach(input => input.value = '');
     if (state === 'waiting') schedule(100);
   });
   window.account = {header, open:summary, save:saveLocal, get active() { return active; }};
   commands.account = summary;
   frame();
   async function start() {
-    const callback = /(?:^#|&)(?:access_token|error|error_code)=/.test(location.hash);
-    const {data} = await client.auth.getSession();
-    if (callback) {
-      history.replaceState(null, '', location.pathname + location.search);
-      if (!data.session) notify('链接已失效或验证未完成，请重新发送登录邮件。');
-    }
-    user = data.session?.user;
+    const {data} = await client.auth.getSession().finally(() => {
+      if (callback) history.replaceState(null, '', callback.path);
+    });
+    user = data?.session?.user;
+    if (callback && !user) {
+      show('callback','此浏览器尚未登录', `<p class="cloudState">${callback.expired
+        ? '登录链接已失效，可能已在手机或其他浏览器使用。'
+        : '登录未完成。请检查网络，确认已授权并允许此网站保存数据。'}</p>
+        <p>一次性链接只能使用一次。手机已登录时，可在手机「账号与同步」设置登录密码，再来这里选择「密码登录」。也可以重新发送邮件，在此浏览器打开新链接。</p>
+        <div class="cloudRow">${button('close','继续使用游客模式','','surface text')}${action('change','重新登录',true)}</div>`);
+    } else if (callback?.failed) notify('本次验证未完成，当前仍使用已登录的账号。');
     client.auth.onAuthStateChange((event, session) => {
       if (leaving || authBusy || session?.user?.id === user?.id) return;
       if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') location.reload();

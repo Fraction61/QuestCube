@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {Space, validate, combine} = require('../docs/cloud-store.js');
+const {Space, validate, combine, importGuest} = require('../docs/cloud-store.js');
 
 function sample(name = '甲') {
   return {cfg:{cities:'上海', companies:'', categories:[]},active:'c1',
@@ -8,6 +8,24 @@ function sample(name = '甲') {
     cubes:[{id:'c1',name:'研究',colors:[0,1,2,3,4,5],faces:[['a'],[],[],[],[],[]],
       stash:[['行研',{ids:['a'],removed:['a'],color:1}]]}]};
 }
+test('guest import opens the populated month and preserves customized account cubes',()=>{
+  const guest = sample();
+  guest.cubes[0].id = guest.active = '2026-12';
+  const account = {...sample(),active:'demo',jobs:[],cubes:[
+    {id:'demo',name:'示例',colors:[0,1,2,3,4,5],faces:[[],[],[],[],[],[]]},
+    {id:'2026-12',name:'2026 年 12 月',colors:[0,1,2,3,4,5],faces:[[],[],[],[],[],[]]}]};
+  const next = validate(importGuest(account,guest));
+  assert.equal(next.active,guest.active);
+  assert.equal(next.cubes.length,2);
+  assert.deepEqual(next.cubes[1],guest.cubes[0]);
+  assert.deepEqual(importGuest(next,guest),next);
+  assert.equal(account.jobs.length,0);
+  account.cubes[1].colors[0]=3;
+  const kept = validate(importGuest(account,guest));
+  assert.equal(kept.cubes.length,3);
+  assert.equal(kept.cubes[1].colors[0],3);
+  assert.equal(kept.cubes[2].custom,true);
+});
 function cloud() {
   return {
     row:null, commits:0,

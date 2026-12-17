@@ -11,10 +11,12 @@ GitHub Pages 从 `main` 分支的 `/docs` 目录发布；网页源码位于 `doc
 ## 网页版登录与同步
 
 - 右上角账号按钮或设置 → 账号与同步。使用邮箱一次性链接验证，换设备时在目标浏览器打开邮件链接。内置发信服务仅向项目团队邮箱发送测试邮件；向公众开放需先在 Supabase 配置自有 SMTP。若使用数字验证码，在 Confirm sign up 与 Magic link or OTP 两个模板中加入 `{{ .Token }}`，同时更新登录页的发信说明。不要为了开放注册而关闭邮箱验证或添加陌生团队成员。
+- 手机已登录时，在手机的「账号与同步」选择「设置登录密码」。在电脑选择「登录」→「密码登录」，使用同一邮箱。密码交给 Supabase Auth 验证，备份不含登录凭据。只有 Supabase 启用 GitHub 提供商后才显示 GitHub 登录。
+- 点击「导出备份」后按弹窗的文件名查找系统下载目录。可重新下载、另存为（部分浏览器支持）或复制完整 JSON。使用「恢复备份」或「粘贴恢复」先预览数量，确认时可勾选恢复筛选设置。切勿公开备份文件。
 - 首次使用可新建空库或将本机游客库复制到账号，游客库不会被覆盖。新设备存在游客数据时可通过「导入游客数据」追加。账号会同步岗位（含原文、来源与投递信息）、布局、配色、回收站和筛选条件，单份快照上限 8 MiB。撤销记录、浏览动作不单独同步。
 - 账号缓存使用分账号的 IndexedDB。断网编辑后重新联网会尝试上传，主页在前台约每 20 秒检查新版本。同步冲突时可保留两版或下载备份后替换。恢复备份会覆盖当前空间，登录中还会同步至其他设备。共享电脑请确认已同步再退出，并留意游客数据和下载的备份仍在本机。
 - 部署新项目：用 SQL Editor 运行 `supabase/questcube.sql`，启用邮箱验证、设置正式站点 URL，将项目 URL 和 **publishable** key 写入 `docs/cloud-config.js`，同步调整 index.html 的 connect-src 以及离线缓存清单。请勿向浏览器提供 secret、service_role 或数据库密码。缺少配置时只启用游客模式。前端使用随附的 Supabase JS 2.120.1（MIT）。
-- 测试：`node --test tests/core.test.cjs tests/cloud.test.cjs`。本地 Node/Python 版本仍为纯本机模式。
+- 测试：`node --test tests/core.test.cjs tests/cloud.test.cjs tests/backup.test.cjs`。本地 Node/Python 版本仍为纯本机模式。
 
 ## 在 Windows 打开
 
