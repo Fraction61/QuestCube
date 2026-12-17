@@ -57,21 +57,24 @@
   }
   function login() {
     clearInterval(interval);
-    show('login', challenge ? '请查看邮箱' : '登录 QuestCube',
+    show('login', challenge ? '在此浏览器打开登录链接' : '登录 QuestCube',
       `<form id="cloudForm">${challenge
         ? `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
-          <p>请在需要登录的设备上打开邮件中的确认链接。首次登录请点击「Confirm your email」，再次登录请点击「Sign in」。</p>
+          <p class="cloudState"><strong>只有打开链接的浏览器会登录。</strong><br>在手机上确认，不会让电脑自动登录。</p>
+          <p>请用当前浏览器打开最新邮件中的「Confirm」或「Sign in」链接。如果在其他设备用过这条链接，请重新发送一次。</p>
+          <p class="cloudNote">邮件只有链接、没有数字验证码是正常的。请勿转发登录链接。</p>
+          <button class="primary cloudSubmit" type="button" data-cloud="checkLogin">检查当前浏览器的登录状态</button>
           <details class="otpAlt"><summary>邮件里有数字验证码？</summary><label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code"
             pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的数字" required></label>
           <button class="primary cloudSubmit" type="submit">验证并登录</button></details>`
-        : `<p>使用一次性邮件链接登录，首次验证后自动创建账号。</p>
+        : `<p>每台设备需单独登录。请在当前浏览器打开邮件中的一次性链接。</p>
           <label>邮箱地址<input type="email" name="email" required autocomplete="email"
             maxlength="254" placeholder="name@example.com" value="${esc(email)}"></label>`}
         ${challenge ? '' : '<button class="primary cloudSubmit" type="submit">发送登录链接</button>'}
         ${challenge ? `<div class="cloudRow">${action('change','换个邮箱')}${action('resend','重新发送')}</div>` : ''}
       </form>
-      ${note('当前为内测版，暂时只支持项目团队成员的邮箱。其他用户可继续使用游客模式。')}
-      ${note('登录后，账号中的岗位（含原文与投递信息）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
+      ${challenge ? '' : note('邮箱登录暂限项目团队成员。其他用户可继续使用游客模式。')}
+      ${challenge ? '' : note('登录后，账号中的岗位（含原文与投递信息）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
     const form = $('#cloudForm');
     form.onsubmit = e => { e.preventDefault(); authenticate(form); };
     if (!challenge) form.querySelector('input').focus();
@@ -89,7 +92,7 @@
     authBusy = true;
     const verify = challenge && !resend;
     if (!challenge) email = form.elements.email.value.trim();
-    const submit = form.querySelector('.cloudSubmit');
+    const submit = form.querySelector(resend ? '[data-cloud=resend]' : '[type=submit]');
     const text = submit.textContent;
     form.querySelectorAll('button').forEach(b => b.disabled = true);
     submit.textContent = verify ? '正在验证…' : '正在发送…';
@@ -109,7 +112,7 @@
       if (ownDialog()) login();
       else notify('请查看登录邮件');
     } catch (e) {
-      error(e.status === 429 ? '发送或尝试过于频繁，请稍后再试。' :
+      error(e.status === 429 ? '当前发信或验证次数已达上限。请先查收最新邮件，若仍无法登录，请稍后再试。' :
         verify ? '验证码无效、已过期或网络异常，请检查后重试。' :
         '暂时无法发送邮件，请检查邮箱或网络。若持续失败，请联系管理员检查发信配置。');
     } finally {
@@ -205,6 +208,12 @@
     }
   }
   async function handle(name) {
+    if (name === 'checkLogin') {
+      const {data, error: problem} = await client.auth.getSession();
+      if (problem) return error('暂时无法检查登录状态，请检查网络后重试。');
+      if (data.session?.user) return location.reload();
+      return error('当前浏览器尚未登录。请在这里打开最新的登录链接，已使用的链接不能重复使用。');
+    }
     if (name === 'change') { challenge = false; login(); return; }
     if (name === 'resend') return authenticate($('#cloudForm'), true);
     if (name === 'backup') return backup();
@@ -282,8 +291,8 @@
     }
     user = data.session?.user;
     client.auth.onAuthStateChange((event, session) => {
-      if (!leaving && !authBusy && (event === 'SIGNED_OUT' || event === 'SIGNED_IN') &&
-          session?.user?.id !== user?.id) location.reload();
+      if (leaving || authBusy || session?.user?.id === user?.id) return;
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') location.reload();
     });
     if (!user) return;
     status('loading');
