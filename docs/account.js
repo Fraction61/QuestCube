@@ -1,0 +1,312 @@
+'use strict';
+// Login is optional. Until a space has been opened, all changes are guest-only.
+(function () {
+  if ('serviceWorker' in navigator && location.hostname === 'fraction61.github.io') {
+    navigator.serviceWorker.register('./offline.js').catch(() => {});
+  }
+  const {url, publishableKey} = window.QuestCubeConfig || {};
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url) ||
+      !/^sb_publishable_[\w-]+$/.test(publishableKey) || !window.supabase || !window.QuestCloud) return;
+  const client = supabase.createClient(url, publishableKey, {
+    auth: {detectSessionInUrl:true, storageKey:'questcube-auth-' + new URL(url).hostname},
+  });
+  const check = data => QuestCloud.validate(data, demo.map(j => j.id));
+  const labels = {
+    guest:'登录', first:'选择数据', loading:'正在连接', syncing:'同步中', pending:'待同步',
+    ok:'已同步', conflict:'有冲突', waiting:'有新版本', offline:'离线',
+    network:'连接中断', config:'服务未就绪', storage:'本机存储失败', stale:'另一标签已更新',
+    invalid:'数据需检查', missing:'云端记录缺失', large:'容量超限',
+  };
+  const tips = {
+    first:'云端还没有数据。选择后才会开始同步。',
+    network:'无法连接云端，稍后自动重试。', config:'项目尚未正确配置，请联系站点管理员。',
+    offline:'连接恢复后将自动同步。', storage:'本次更改未能写入本机，请立即导出备份。',
+    stale:'此账号在另一标签页中已有更新。请先导出当前备份，再刷新页面；可稍后导入。',
+    invalid:'无法校验数据。已停止同步，不会替换任何版本。',
+    missing:'找不到原云端记录。已暂停同步，建议先导出备份。',
+    large:'数据已超过 8 MB，无法上传。请导出备份并减少内容。',
+    waiting:'为避免打断操作，请关闭编辑窗口并返回首页，或点击立即同步。',
+    conflict:'本机和云端都有改动。同步已暂停，不会自动覆盖。',
+    ok:'在另一台设备上用同一邮箱登录，即可继续使用。',
+    pending:'更改正在保存到本机，联网后自动同步。',
+  };
+  let user, space, active = false, state = 'guest', timer, syncTask, leaving = false;
+  let email = '', challenge = false, resendAt = 0, interval, panel = '', authBusy = false;
+  const header = () => `<button data-act="account" class="accountBtn surface" data-status="${state}"
+    aria-label="账号与同步：${labels[state]}" title="${labels[state]}">${icon('person',18)}<span>${labels[state]}</span><b></b></button>`;
+  const ownDialog = () => dialog.open && dialog.classList.contains('accountDialog');
+  function status(value) {
+    state = value;
+    const badge = $('.accountBtn');
+    if (badge) badge.outerHTML = header();
+    if (ownDialog() && panel === 'summary') summary();
+    if (['storage','stale','conflict','invalid','large'].includes(value) && !dialog.open)
+      notify(tips[value]);
+  }
+  const count = data => `${data.cubes.length} 个魔方 · ${data.jobs.length} 个正式岗位 · ${data.trash.length} 个回收项`;
+  const action = (name, title, primary = false) =>
+    `<button type="button" class="${primary ? 'primary' : 'surface'} text" data-cloud="${name}">${title}</button>`;
+  const note = text => `<p class="cloudNote">${text}</p>`;
+  function show(kind, title, html) {
+    panel = kind;
+    modal(title, html + '<div role="alert" id="cloudError"></div>', '', 'accountDialog');
+  }
+  function error(text) {
+    if (ownDialog()) $('#cloudError').textContent = text;
+    else notify(text);
+  }
+  function login() {
+    clearInterval(interval);
+    show('login', challenge ? '请查看邮箱' : '登录 QuestCube',
+      `<form id="cloudForm">${challenge
+        ? `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
+          <p>请在需要登录的设备上打开邮件中的确认链接。首次登录请点击「Confirm your email」，再次登录请点击「Sign in」。</p>
+          <details class="otpAlt"><summary>邮件里有数字验证码？</summary><label>验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code"
+            pattern="[0-9]{6,10}" maxlength="10" placeholder="输入邮件中的数字" required></label>
+          <button class="primary cloudSubmit" type="submit">验证并登录</button></details>`
+        : `<p>使用一次性邮件链接登录，首次验证后自动创建账号。</p>
+          <label>邮箱地址<input type="email" name="email" required autocomplete="email"
+            maxlength="254" placeholder="name@example.com" value="${esc(email)}"></label>`}
+        ${challenge ? '' : '<button class="primary cloudSubmit" type="submit">发送登录链接</button>'}
+        ${challenge ? `<div class="cloudRow">${action('change','换个邮箱')}${action('resend','重新发送')}</div>` : ''}
+      </form>
+      ${note('当前为内测版，暂时只支持项目团队成员的邮箱。其他用户可继续使用游客模式。')}
+      ${note('登录后，账号中的岗位（含原文与投递信息）、魔方、回收站和筛选设置将同步至 Supabase。游客数据不会自动上传。共享设备用完请退出。')}`);
+    const form = $('#cloudForm');
+    form.onsubmit = e => { e.preventDefault(); authenticate(form); };
+    if (!challenge) form.querySelector('input').focus();
+    function tick() {
+      const resend = form.querySelector('[data-cloud=resend]');
+      if (!resend || !form.isConnected) return clearInterval(interval);
+      const wait = Math.ceil((resendAt - Date.now()) / 1000);
+      resend.disabled = wait > 0 || authBusy;
+      resend.textContent = wait > 0 ? `${wait} 秒后重发` : '重新发送';
+    }
+    if (challenge) { interval = setInterval(tick, 1000); tick(); }
+  }
+  async function authenticate(form, resend = false) {
+    if (authBusy || (resend && Date.now() < resendAt)) return;
+    authBusy = true;
+    const verify = challenge && !resend;
+    if (!challenge) email = form.elements.email.value.trim();
+    const submit = form.querySelector('.cloudSubmit');
+    const text = submit.textContent;
+    form.querySelectorAll('button').forEach(b => b.disabled = true);
+    submit.textContent = verify ? '正在验证…' : '正在发送…';
+    error('');
+    try {
+      const result = verify
+        ? await client.auth.verifyOtp({email, token:form.elements.otp.value.trim(), type:'email'})
+        : await client.auth.signInWithOtp({email, options:{shouldCreateUser:true}});
+      if (result.error) throw result.error;
+      if (verify) {
+        if (!result.data.session) throw Error();
+        location.reload();
+        return;
+      }
+      challenge = true;
+      resendAt = Date.now() + 60000;
+      if (ownDialog()) login();
+      else notify('请查看登录邮件');
+    } catch (e) {
+      error(e.status === 429 ? '发送或尝试过于频繁，请稍后再试。' :
+        verify ? '验证码无效、已过期或网络异常，请检查后重试。' :
+        '暂时无法发送邮件，请检查邮箱或网络。若持续失败，请联系管理员检查发信配置。');
+    } finally {
+      authBusy = false;
+      submit.textContent = text;
+      form.querySelectorAll('button').forEach(b => b.disabled = false);
+    }
+  }
+  function summary() {
+    if (!user) return login();
+    const last = space?.row?.confirmed;
+    const badge = `<div class="accountIdentity">${icon('person',22)}<div><strong>${esc(user.email)}</strong>
+      <small>${active ? '账号空间' : '仍在使用本机游客空间'} · ${labels[state]}</small></div></div>`;
+    let body = '';
+    if (state === 'first') {
+      body = `<p>本机游客空间</p><strong>${count(db)}</strong>
+        ${note('导入会将上述数据复制到账号，保留独立的游客原件。新建空库则不上传任何游客内容。')}
+        <div class="cloudRow">${action('empty','新建空库')}${action('import','导入并同步',true)}</div>`;
+    } else if (space?.conflict) {
+      const other = JSON.parse(space.conflict.payload);
+      body = `<p>本机：${count(db)}<br>云端：${count(other)}</p>
+        ${note('合并以云端布局和筛选为准，保留本机不同的岗位和魔方副本。已删除内容可能重新出现。')}
+        <div class="cloudRow">${action('cloud','使用云端')}${action('local','使用本机')}${action('both','合并两份',true)}</div>`;
+    } else {
+      body = `${active ? `<p>${count(db)}</p>${last ? note('上次云端保存：' + new Date(last).toLocaleString('zh-CN')) : ''}` : ''}
+        <div class="cloudRow">${active ? action('guestCopy','导入游客数据') : ''}
+          ${space?.blocked ? action('reload','刷新页面') : action('sync','立即同步',true)}</div>`;
+    }
+    show('summary','账号与同步', badge +
+      `<p role="status" class="cloudState" data-status="${state}">${tips[state] || labels[state] + '…'}</p>${body}
+      <div class="cloudRow cloudBottom">${action('backup','导出当前备份')}${action('logout','退出登录')}</div>`);
+  }
+  function apply(data) {
+    active = true;
+    db = data;
+    if (!db.cubes.some(c => c.id === db.active)) db.active = db.cubes[0]?.id || '';
+    undo = []; redo = []; clip = null; selected = detail = ''; libraryView = 'cubes';
+    basis = new DOMMatrix();
+    home();
+  }
+  function schedule(delay = 650) {
+    clearTimeout(timer);
+    if (!user || leaving || space?.closed || space?.blocked || space?.conflict) return;
+    timer = setTimeout(sync, delay);
+  }
+  async function sync() {
+    if (syncTask) return syncTask;
+    if (!space || space.closed || space.blocked || space.conflict || leaving) return;
+    if (!navigator.onLine) return status('offline');
+    const start = space.edits;
+    status('syncing');
+    syncTask = space.sync().then(() => {
+      if (leaving || space.closed) return;
+      if (state === 'first') {
+        if (!dialog.open && !layer) summary();
+        return;
+      }
+      if (state === 'waiting' || space.conflict || space.blocked) return;
+      status(space.row?.dirty ? 'pending' : 'ok');
+    }).catch(e => {
+      if (!leaving) status(space.blocked || (tips[e.message] ? e.message : 'network'));
+    }).finally(() => {
+      syncTask = null;
+      if (state !== 'first' && !document.hidden)
+        schedule(space.edits !== start || state === 'pending' ? 450 : 20000);
+    });
+    return syncTask;
+  }
+  function saveLocal() {
+    if (!active || leaving) return;
+    if (space.blocked) { notify(tips[space.blocked]); return; }
+    space.edit(db).catch(() => {});
+    schedule();
+  }
+  function confirmChoice(choice) {
+    const text = choice === 'cloud' ? '云端将替换本机账号数据。' : '本机将替换当前云端数据，其他设备也会收到这一版。';
+    show('confirm', '确认替换', `<p>${text}将先下载被替换版本的备份，请确认浏览器允许下载。</p>
+      <div class="cloudRow">${action('cancel','取消')}${action('use-'+choice,'备份并替换',true)}</div>`);
+  }
+  async function logout() {
+    if (leaving) return;
+    leaving = true;
+    clearTimeout(timer);
+    try {
+      await syncTask;
+      const {error: problem} = await client.auth.signOut({scope:'local'});
+      if (problem) throw problem;
+      try { await space?.close(!space.row?.dirty && !space.blocked); } finally { location.reload(); }
+    } catch {
+      leaving = false;
+      schedule();
+      error('退出失败，请检查网络并重试。');
+    }
+  }
+  async function handle(name) {
+    if (name === 'change') { challenge = false; login(); return; }
+    if (name === 'resend') return authenticate($('#cloudForm'), true);
+    if (name === 'backup') return backup();
+    if (name === 'reload') return location.reload();
+    if (name === 'cancel') return summary();
+    if (name === 'sync') {
+      if (!space) return location.reload();
+      if (layer) home();
+      return sync();
+    }
+    if (name === 'logout') {
+      const pending = space?.row?.dirty || space?.blocked;
+      show('logout','退出登录', `<p>退出后将返回独立的游客空间。${pending
+        ? '还有未同步的修改，请先导出备份。已写入的待同步数据留在此浏览器，需用同一账号再次登录。'
+        : '已同步的账号缓存将从本机移除，不影响云端和其他设备。'}</p>
+        <div class="cloudRow">${action('cancel','取消')}${action('backup','导出备份')}${action('exit','确认退出',true)}</div>`);
+      return;
+    }
+    if (name === 'exit') return logout();
+    if (!space || space.busy || space.blocked || leaving) return error('请等待同步完成，或刷新后再试。');
+    if (name === 'empty' || name === 'import') {
+      if (state !== 'first' || active) return;
+      const data = name === 'import' ? structuredClone(db) : {cubes:[], jobs:[], trash:[], active:'',
+        initialized:true, cfg:{categories:[], cities:'', companies:''}};
+      check(data);
+      const saved = space.edit(data);
+      apply(data);
+      await saved;
+      dialog.close();
+      schedule(0);
+      return;
+    }
+    if (name === 'guestCopy' || name === 'mergeGuest') {
+      const guest = check(JSON.parse(localStorage.getItem(dataKey)));
+      if (name === 'guestCopy') {
+        show('confirm','导入游客数据', `<p>本机游客空间：${count(guest)}</p>
+          ${note('确认后将复制到当前账号并上传。不同的布局保留为副本，账号的筛选设置不变。')}
+          <div class="cloudRow">${action('cancel','取消')}${action('mergeGuest','确认导入',true)}</div>`);
+        return;
+      }
+      const next = check(QuestCloud.combine(db, guest));
+      dialog.close();
+      change(() => { db = next; });
+      return;
+    }
+    if (name === 'cloud' || name === 'local') return confirmChoice(name);
+    if (['both','use-cloud','use-local'].includes(name) && space.conflict) {
+      if (name !== 'both') backup(name === 'use-cloud' ? db : JSON.parse(space.conflict.payload));
+      await space.resolve(name.replace('use-', ''));
+      dialog.close();
+      status(space.row.dirty ? 'pending' : 'ok');
+      schedule(0);
+    }
+  }
+  dialog.addEventListener('click', e => {
+    const btn = e.target.closest('[data-cloud]');
+    if (!btn) return;
+    btn.disabled = true;
+    handle(btn.dataset.cloud).catch(() => error('操作未完成，请先导出备份后重试。'))
+      .finally(() => { btn.disabled = false; });
+  });
+  dialog.addEventListener('close', () => {
+    clearInterval(interval);
+    if (state === 'waiting') schedule(100);
+  });
+  window.account = {header, open:summary, save:saveLocal, get active() { return active; }};
+  commands.account = summary;
+  frame();
+  async function start() {
+    const callback = /(?:^#|&)(?:access_token|error|error_code)=/.test(location.hash);
+    const {data} = await client.auth.getSession();
+    if (callback) {
+      history.replaceState(null, '', location.pathname + location.search);
+      if (!data.session) notify('链接已失效或验证未完成，请重新发送登录邮件。');
+    }
+    user = data.session?.user;
+    client.auth.onAuthStateChange((event, session) => {
+      if (!leaving && !authBusy && (event === 'SIGNED_OUT' || event === 'SIGNED_IN') &&
+          session?.user?.id !== user?.id) location.reload();
+    });
+    if (!user) return;
+    status('loading');
+    const disk = await QuestCloud.cache(url + ':' + user.id);
+    space = new QuestCloud.Space({disk, remote:QuestCloud.api(client, user.id), check, apply, status,
+      canApply: () => (!dialog.open || (ownDialog() && panel === 'summary')) &&
+        !layer && !drag && !netMotion && menu.hidden});
+    const saved = await space.open();
+    if (saved) {
+      apply(JSON.parse(saved.payload));
+      unlock();
+    }
+    addEventListener('online', () => schedule(0));
+    addEventListener('offline', () => { if (!space.conflict && !space.blocked) status('offline'); });
+    document.addEventListener('visibilitychange', () => {
+      if ((!document.hidden || space.row?.dirty) && state !== 'first') schedule(0);
+      else clearTimeout(timer);
+    });
+    await sync();
+  }
+  // Avoid carrying an in-progress guest edit into the account on a slow startup.
+  const locked = [stage, $('#top'), $('#bottom')];
+  const unlock = () => locked.forEach(node => { node.inert = false; });
+  locked.forEach(node => { node.inert = true; });
+  start().catch(() => { if (space) space.blocked = 'storage'; status('storage'); }).finally(unlock);
+})();

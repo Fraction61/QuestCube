@@ -7,6 +7,7 @@ const esc = (s) =>
     (x) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[x],
   );
 const paths = {
+  person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2',
   sheet: 'M4 3h16v18H4zM4 9h16M4 15h16M10 9v12',
   calendar: 'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18',
   down: 'M6 9l6 6 6-6',
@@ -125,7 +126,7 @@ function arrange(c, names) {
 function changePage(delta) {
   const c = current();
   c.page = ((c.page || 0) + delta + pages(c)) % pages(c);
-  save();
+  save(false);
   basis = new DOMMatrix();
   home();
 }
@@ -169,7 +170,11 @@ let layer = 0,
 const stage = $('#stage'),
   dialog = $('#dialog'),
   menu = $('#menu');
-function save() {
+function save(content = true) {
+  if (window.account?.active) {
+    if (content) window.account.save();
+    return;
+  }
   try {
     localStorage.removeItem(dataKey + '-undo');
     localStorage.removeItem(dataKey + '-redo');
@@ -248,7 +253,7 @@ function goBack() {
 function frame() {
   const c = current();
   $('#top').innerHTML =
-    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">QuestCube</button><i></i><button class="date" data-act="library">${icon(c ? (c.custom ? 'cube' : 'calendar') : 'library', 17)}${esc(c?.name || '魔方库为空')}${c ? icon('down', 15) : ''}</button></div><div class="line topactions">${c?.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}</div>`;
+    `<div class="line brandline"><button class="brand" data-act="home"><img src="mark.svg" alt="">QuestCube</button><i></i><button class="date" data-act="library">${icon(c ? (c.custom ? 'cube' : 'calendar') : 'library', 17)}${esc(c?.name || '魔方库为空')}${c ? icon('down', 15) : ''}</button></div><div class="line topactions">${c?.id === 'demo' ? '<button data-act="settings" class="demo"><b></b>示例数据</button>' : ''}${button('excel', '导入 Excel', 'sheet', 'primary text importExcel')}${button('library', '魔方库', 'library', 'surface text')}${button('help', '使用帮助', 'help', 'plain')}${window.account?.header() || ''}</div>`;
   const hints =
     !c
       ? [['library', '魔方库为空，可创建或恢复魔方']]
@@ -992,7 +997,7 @@ function paste() {
 function help() {
   modal(
     '使用帮助',
-    `<div class="guide"><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间的公司格可以查看来源和原文。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理魔方与岗位</h3><p>双击空白处打开魔方库，长按魔方可移入回收站，在回收站可以恢复，也可点撤销返回上一步。点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
+    `<div class="guide"><h3>账号与同步</h3><p>点击右上角头像，通过邮箱链接登录。首次使用请选择导入本机游客数据或新建空库。换设备时用同一邮箱登录，等待显示「已同步」。若出现冲突，请点头像选择保留版本。有未同步的更改时，请勿清除浏览器数据。</p><h3>翻转与展开</h3><p>拖动、滚轮或四个箭头翻面。点击色面或左侧分类，搜索本面全部岗位。超过 25 个岗位时，拖动底部滑块，松开后按列对齐。</p><p>点击岗位展开六格，再点某一格放大。点击中间格查看岗位名称和薪资。「招聘流程」格虚线上方查看流程，下方翻面查看投递方式。轻点地址打开网页或邮件客户端，长按约半秒复制。单击空白处或按 Esc 逐层返回。</p><h3>整理魔方与岗位</h3><p>双击空白处打开魔方库，长按魔方可移入回收站，在回收站可以恢复，也可点撤销返回上一步。点加号创建魔方。右键色面换色，右键岗位可以复制、剪切、粘贴或从当前面移除。灰格可导入全站岗位。撤销和重做支持 Ctrl + Z 与 Ctrl + Y。</p><h3>表格导入</h3><p>点右上角「导入 Excel」或把表格拖到页面。支持合并单元格的实习汇总表。优先使用岗位发布日期，缺少时采用表头汇总日期。齿轮中可以设置筛选条件。示例魔方只用于体验。实际数据按月份建立新魔方，识别不到类别的条目会留在待分类中。</p></div>`,
   );
 }
 const checks = (a, checked, cls) =>
@@ -1036,7 +1041,7 @@ function settings() {
   const count = db.jobs.filter((j) => !jobNames(j).length).length;
   modal('导入与筛选', `<div class="toolbar">${button('excel', '导入 Excel', 'sheet', 'surface text')}${button('manual','粘贴岗位','plus','surface text')}${button('pending',`待分类 ${count}`,'library','surface text')}</div>
     ${filterControls(db.cfg)}<p class="note">保存后用于表格预览和月度魔方分类。已有岗位会保留。</p>
-    <div class="toolbar">${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}</div>
+    <div class="toolbar">${window.account ? button('account','账号与同步','person','surface text') : ''}${button('backup','导出备份','','surface text')}${button('restore','恢复备份','','surface text')}</div>
     ${actions('保存设置','saveCfg','close')}`);
   categoryEditor();
 }
@@ -1127,9 +1132,9 @@ function pending() {
     }</div>${button('settings', '返回设置', 'back', 'text surface')}`,
   );
 }
-function backup() {
+function backup(snapshot = db) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], { type: 'application/json' }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' }));
   a.download = 'QuestCube-' + Engine.month() + '.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
@@ -1157,6 +1162,7 @@ async function api(route, body) {
   return r.json();
 }
 async function pushConfig() {
+  if (window.account?.active || location.hostname.endsWith('github.io')) return true;
   if (!online) return false;
   try {
     await api('settings', db.cfg);
@@ -1167,8 +1173,8 @@ async function pushConfig() {
   }
 }
 async function pull() {
-  // GitHub Pages has no API server; each visitor keeps their own browser copy.
-  if (location.hostname.endsWith('github.io')) {
+  // Pages uses the browser importer, never the local Python service.
+  if (typeof parsePagesWorkbook === 'function' || location.hostname.endsWith('github.io')) {
     online = false;
     excelReady = true;
     return;
@@ -1332,7 +1338,7 @@ document.addEventListener('click', (e) => {
   } else if (p != null) change(() => (current().colors[context.f] = +p));
   else if (load) {
     db.active = load;
-    save();
+    save(false);
     dialog.close();
     basis = new DOMMatrix();
     home();
@@ -1378,9 +1384,10 @@ function restore() {
   picker.onchange = async () => {
     try {
       const backup = JSON.parse(await picker.files[0].text());
+      if (window.account?.active) QuestCloud.validate({...backup, trash:backup.trash || [], cfg:db.cfg}, demo.map(j => j.id));
       const ids = new Set([...demo, ...backup.jobs].map((j) => j.id));
       if (
-        (!backup.cubes.length && !(backup.trash || []).length) ||
+        (!backup.cubes.length && !(backup.trash || []).length && !backup.initialized) ||
         (backup.cubes.length && !backup.cubes.some((c) => c.id === backup.active)) ||
         !backup.cubes.every(
           (c) =>
@@ -1404,7 +1411,7 @@ function restore() {
         throw Error();
       modal(
         '恢复魔方备份',
-        `<p>将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个在库魔方、${backup.trash?.length || 0} 个回收站魔方和 ${backup.jobs.length} 条正式岗位。当前筛选设置会保留。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
+        `<p>${window.account?.active ? '将替换账号数据并同步到其他设备。' : ''}将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个在库魔方、${backup.trash?.length || 0} 个回收站魔方和 ${backup.jobs.length} 条正式岗位。当前筛选设置会保留。</p>${actions('恢复备份', 'confirmRestore', 'settings')}`,
       );
       $('[data-act=confirmRestore]').onclick = () => {
         dialog.close();

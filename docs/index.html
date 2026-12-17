@@ -3,9 +3,11 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.sheetjs.com; connect-src 'self' https://lkqvxwlqsifpzfpsoyiu.supabase.co; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
     <title>QuestCube</title>
     <link rel="icon" href="mark.svg" />
-    <link rel="stylesheet" href="style.css?v=20261216-info3" />
+    <link rel="stylesheet" href="style.css?v=20261217-account1" />
   </head>
   <body>
     <header id="top"></header>
@@ -16,9 +18,13 @@
     <div id="toast" role="status"></div>
     <script src="engine.js?v=20261216-info4"></script>
     <script src="demo.js?v=20261214-flip"></script>
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-    <script src="app.js?v=20261216-info3"></script>
+    <script defer crossorigin="anonymous" integrity="sha384-EnyY0/GSHQGSxSgMwaIPzSESbqoOLSexfnSMN2AP+39Ckmn92stwABZynq1JyzdT" src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="pages-sheet.js?v=20261216-recognition3"></script>
-    <script src="excel.js?v=20261213"></script>
+    <script src="app.js?v=20261217-account1"></script>
+    <script src="excel.js?v=20261217-account1"></script>
+    <script src="cloud-config.js?v=20261217-account1"></script>
+    <script src="vendor/supabase-2.120.1.js"></script>
+    <script src="cloud-store.js?v=20261217-account1"></script>
+    <script src="account.js?v=20261217-account1"></script>
   </body>
 </html>

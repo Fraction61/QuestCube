@@ -2,13 +2,13 @@
 async function openExcel(dropped = []) {
   await startup;
   const initial = dialog.open && $('#categories') ? formConfig() : db.cfg;
-  const warning = location.hostname.endsWith('github.io') ? '' : !online ? '请用 Start.cmd 打开本地网站以读取表格。' :
+  const warning = typeof parsePagesWorkbook === 'function' ? '' : !online ? '请用 Start.cmd 打开本地网站以读取表格。' :
     !excelReady ? '请运行 Install-Bridge.cmd 安装表格组件，再刷新网页。' : '';
   modal('导入 Excel', `
     <button id="dropFile" ${warning ? 'disabled' : ''}>${icon('sheet',30)}<strong>选择表格或拖到这里</strong>
       <span>支持多个 .xlsx、.xls 或 .csv 文件，每个不超过 8 MB</span></button>
     <input type="file" id="workbooks" hidden multiple accept=".xlsx,.xls,.csv">
-    <div class="importNote">发布版在浏览器本地读取表格，不会上传文件。支持常规表格、合并单元格汇总表，也会尝试从无表头内容中识别岗位。</div>
+    <div class="importNote">表格文件只在本机解析。${window.account?.active ? '确认导入的岗位和原文会同步到账号。' : '当前导入仅保存在此浏览器。'}支持常规表格、合并单元格汇总表，也会尝试从无表头内容中识别岗位。</div>
     <div id="fileInfo" role="status">${warning}</div>
     <div class="importNote">不限制岗位发布日期。表格没有发布日期时，岗位会归入当前月份。</div>
     <details class="excelFilters"><summary id="activeFilters"></summary>${filterControls(initial)}</details>
@@ -87,7 +87,7 @@ async function openExcel(dropped = []) {
       try {
         if (!['xlsx','xls','csv'].includes(ext)) throw Error('格式不支持');
         if (file.size>8388608) throw Error('文件超过 8 MB，请拆分后导入');
-        const result = location.hostname.endsWith('github.io')
+        const result = typeof parsePagesWorkbook === 'function'
           ? await parsePagesWorkbook(file)
           : await (async () => { const res = await fetch('/api/excel?ext='+ext, {method:'POST', headers:{'Content-Type':'application/octet-stream'}, body:file}); const data = await res.json(); if (!res.ok) throw Error(data.error || '读取失败'); return data; })();
         for (const sheet of result.sheets) {
@@ -152,7 +152,7 @@ function importJobs(jobs, cfg) {
   db.active = [...groups.keys()].sort().at(-1);
   current().page = 0;
   // Avoid committing a batch that cannot be saved in this browser.
-  try {
+  if (!window.account?.active) try {
     localStorage.removeItem(dataKey+'-undo');
     localStorage.removeItem(dataKey+'-redo');
     localStorage.setItem(dataKey,JSON.stringify(db));

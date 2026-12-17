@@ -1738,3 +1738,43 @@ input[type='checkbox'] {
   .excelDialog:has(.excelScroll) #dropFile { padding: 8px; }
   .excelDialog:has(.excelScroll) #dropFile svg, .excelDialog:has(.excelScroll) #dropFile span { display: none; }
 }
+
+/* Account and device synchronization */
+.accountBtn { position: relative; gap: 7px; white-space: nowrap; padding-inline: 12px; }
+.accountBtn b { display: none; width: 9px; height: 9px; border: 2px solid white; border-radius: 50%; position: absolute; right: 7px; top: 6px; }
+.accountBtn:not([data-status="guest"]) b { display: block; background: #d98940; }
+.accountBtn[data-status="ok"] b { background: #289772; }
+.accountBtn:is([data-status="pending"], [data-status="syncing"]) b { background: #527ac7; }
+.accountDialog { width: min(434px, 94vw); }
+.accountDialog strong { overflow-wrap: anywhere; }
+.accountDialog .cloudNote { color: #62738c; line-height: 1.75; font-size: 13px; }
+.accountDialog input { font-size: 16px; }
+.accountDialog input[name=otp] { font-variant-numeric: tabular-nums; font-size: 21px; letter-spacing: .22em; }
+.accountDialog input[name=otp]::placeholder { letter-spacing: 0; font-size: 15px; }
+.cloudSubmit { width: 100%; margin: 18px 0 5px; min-height: 44px; }
+.cloudRow { display: flex; gap: 9px; align-items: center; justify-content: flex-end; flex-wrap: wrap; margin-top: 18px; }
+.cloudRow button { padding: 9px 12px; font-size: 14px; }
+.cloudBottom { justify-content: space-between; padding-top: 15px; border-top: 1px solid var(--line); }
+.accountIdentity { display: flex; gap: 12px; align-items: center; }
+.accountIdentity svg { flex: none; padding: 10px; width: 44px; height: 44px; color: #5377c3; background: #eef4ff; border-radius: 14px; }
+.accountIdentity small { display: block; }
+.accountDialog .cloudState { padding: 12px 14px; color: #526b9d; background: #f0f5ff; border-radius: 12px; font-size: 14px; }
+.accountDialog [data-status="ok"] { background: #edf8f4; color: #26725f; }
+.accountDialog :is([data-status="conflict"], [data-status="stale"], [data-status="storage"]) { color: #924c24; background: #fff4e6; }
+#cloudError:not(:empty) { margin-top: 12px; color: #a14637; font-size: 14px; }
+@media (max-width: 1060px) {
+  .topactions:has(.accountBtn) { gap: 9px; }
+  .topactions:has(.accountBtn) .demo { display: none; }
+  .accountBtn span { display: none; }
+  .accountBtn { padding: 9px; }
+}
+@media (max-width: 720px) {
+  header:has(.accountBtn) .topactions { gap: 5px; }
+  header:has(.accountBtn) .date { max-width: 23vw; }
+  header:has(.accountBtn) .brandline { min-width: 0; }
+  header:has(.accountBtn) .topactions { flex-shrink: 0; }
+}
+@media (max-width: 390px) {
+  header:has(.accountBtn) .importExcel { font-size: 0; padding: 9px; gap: 0; }
+  header:has(.accountBtn) .importExcel svg { display: block; width: 17px; }
+}
