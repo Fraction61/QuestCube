@@ -82,8 +82,12 @@ function cleanConfig(cfg) {
   return { categories: Engine.filters(cfg), cities: cfg.cities || '', companies: cfg.companies || '' };
 }
 db.cfg = cleanConfig(db.cfg);
-// Migrate older libraries only once. Preserve confirmed edits and restored records verbatim.
-if (!db.recordsVersion && Engine.sanitize) db.jobs = db.jobs.map(Engine.sanitize);
+// Opening a library or switching browsers must not rewrite fields confirmed by the user.
+if (Engine.sanitize && !db.recordsVersion) db.jobs = db.jobs.map(job => {
+  const cleaned = Engine.sanitize(job);
+  if (job.exam != null) cleaned.exam = job.exam;
+  return cleaned;
+});
 db.recordsVersion = 1;
 const mkCube = (id, name) => ({ id, name, faces: cats.map(() => []), colors: [0, 1, 2, 3, 4, 5] });
 const namesFor = (c) => c.layout || cats;
@@ -1478,6 +1482,8 @@ function restoreText(text) {
     const backup = JSON.parse(text.replace(/^\uFEFF/, '').trim());
     if (!Array.isArray(backup?.jobs) || !Array.isArray(backup.cubes) ||
         (backup.trash != null && !Array.isArray(backup.trash))) throw Error();
+    // Earlier manual-entry exports may not have a separate title field.
+    for (const job of backup.jobs) if (job && job.title == null) job.title = '';
     if (window.QuestCloud) QuestCloud.validate({...backup, trash:backup.trash || [], cfg:db.cfg}, demo.map(j => j.id));
     const ids = new Set([...demo, ...backup.jobs].map((j) => j.id));
     if (ids.size !== demo.length + backup.jobs.length ||
@@ -1514,6 +1520,7 @@ function restoreText(text) {
       `<p>${window.account?.active ? '将替换账号数据并同步到其他设备。' : ''}将当前浏览器中的魔方和岗位替换为备份中的 ${backup.cubes.length} 个在库魔方、${backup.trash?.length || 0} 个回收站魔方和 ${backup.jobs.length} 条正式岗位。默认保留当前筛选设置。</p>${hasFilters ? '<label><input id="restoreFilters" type="checkbox"> 同时恢复备份中的筛选设置</label>' : ''}${actions('恢复备份', 'confirmRestore', 'settings')}`,
     );
     $('[data-act=confirmRestore]').onclick = () => {
+      const includeFilters = hasFilters && $('#restoreFilters').checked;
       dialog.close();
       layer = 0;
       clip = null;
@@ -1521,12 +1528,13 @@ function restoreText(text) {
         db.cubes = backup.cubes;
         db.jobs = backup.jobs;
         db.recordsVersion = 1;
-        if (hasFilters && $('#restoreFilters').checked) db.cfg = cleanConfig(cfg);
+        if (includeFilters) db.cfg = cleanConfig(cfg);
         db.trash = Array.isArray(backup.trash) ? backup.trash : [];
         db.active = backup.active;
         db.initialized = true;
         if (db.cubes.length && !db.cubes.some((c) => c.id === Engine.month()) && !db.trash.some((c) => c.id === Engine.month())) monthly(Engine.month());
       });
+      if (includeFilters && online) pushConfig();
       notify('已恢复，可撤销');
     };
   } catch {

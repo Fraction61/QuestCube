@@ -13,7 +13,7 @@ function restore(dir, text, filters = false) {
   const QuestCloud = dir === 'docs' ? require('../docs/cloud-store.js') : undefined;
   const controls = {'#restoreFilters':{checked:filters},'[data-act=confirmRestore]':{}};
   let preview, failure;
-  const ctx = {Engine, demo, db, QuestCloud, window:{QuestCloud}, palette:Array(9).fill(true),
+  const ctx = {online:false,Engine, demo, db, QuestCloud, window:{QuestCloud}, palette:Array(9).fill(true),
     $:id=>controls[id], modal:(_, html)=>preview=html, notice:s=>failure=s, actions:()=>'', notify(){},
     change:fn=>fn(), layer:0, clip:null, dialog:{close(){}}, monthly(){}};
   vm.runInNewContext(src.slice(src.indexOf('function cleanConfig'),src.indexOf('db.cfg = cleanConfig')) +
@@ -49,6 +49,13 @@ for (const dir of ['docs','public']) {
       assert.match(result.failure,/未替换/);
       assert.equal(result.confirm,undefined);
     }
+  });
+  test(dir + ' earlier manual records without a title can still be restored',()=>{
+    const data = sample();
+    delete data.jobs[0].title;
+    const result = restore(dir, JSON.stringify(data));
+    result.confirm();
+    assert.equal(result.db.jobs[0].title,'');
   });
   test(dir + ' guest storage failures do not replace a saved library',()=>{
     const src = read(dir,'app.js');
