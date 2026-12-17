@@ -87,7 +87,12 @@
       <form id="cloudForm">${challenge
         ? otpMode ? `<p>已向 <strong>${esc(email)}</strong> 发送验证码。可在手机上查看邮件，在这台设备输入数字。</p>
           <label>邮箱验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required></label>
-          <button class="primary cloudSubmit" type="submit">验证并登录</button>` : `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
+          <button class="primary cloudSubmit" type="submit">验证并登录</button>
+          <details class="otpAlt"><summary>只收到登录链接？</summary>
+            <p>先核对最新一封邮件。如果只有 Confirm 或 Sign in 链接，请在要登录的浏览器打开。手机点过的链接不能再用来登录电脑。</p>
+            <p>也可以在已登录的设备设置密码，然后在这里选择「密码登录」。请勿转发登录链接。</p>
+            <button class="surface cloudSubmit" type="button" data-cloud="checkLogin">检查当前浏览器的登录状态</button>
+          </details>` : `<p>登录邮件已发送至 <strong>${esc(email)}</strong>。</p>
           <p class="cloudState"><strong>只有打开链接的浏览器会登录。</strong><br>在手机上确认，不会让电脑自动登录。</p>
           <p>请用当前浏览器打开最新邮件中的「Confirm」或「Sign in」链接。如果在其他设备用过这条链接，请重新发送一次。</p>
           <p class="cloudNote">邮件只有链接、没有数字验证码是正常的。请勿转发登录链接。</p>
