@@ -70,6 +70,15 @@ for (const dir of ['docs','public']) {
     }
   });
 }
+test('production HTTP upgrades before auth and preserves the shared link',()=>{
+  for (const hostname of ['questcube.cn','www.questcube.cn','fraction61.github.io']) {
+    const href = 'http://' + hostname + '/?feed=example#test';
+    const calls = [];
+    const location = {hostname,protocol:'http:',href,replace:target=>calls.push(target)};
+    vm.runInNewContext(read('docs','account.js'), {location});
+    assert.deepEqual(calls, ['https://' + hostname + '/?feed=example#test']);
+  }
+});
 test('offline shell registration stays scoped to the deployed QuestCube sites',()=>{
   for (const hostname of ['fraction61.github.io','questcube.cn','www.questcube.cn','auth.questcube.cn','localhost']) {
     const calls = [];

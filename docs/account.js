@@ -2,6 +2,11 @@
 // Login is optional. Until a space has been opened, all changes are guest-only.
 (function () {
   const siteHosts = ['fraction61.github.io', 'questcube.cn', 'www.questcube.cn'];
+  // Pages may redirect to HTTP while the domain certificate is being provisioned.
+  if (location.protocol === 'http:' && siteHosts.includes(location.hostname)) {
+    location.replace(location.href.replace(/^http:/, 'https:'));
+    return;
+  }
   if ('serviceWorker' in navigator && siteHosts.includes(location.hostname)) {
     navigator.serviceWorker.register('./offline.js').catch(() => {});
   }
