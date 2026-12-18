@@ -1,7 +1,8 @@
 'use strict';
 // Login is optional. Until a space has been opened, all changes are guest-only.
 (function () {
-  if ('serviceWorker' in navigator && location.hostname === 'fraction61.github.io') {
+  const siteHosts = ['fraction61.github.io', 'questcube.cn', 'www.questcube.cn'];
+  if ('serviceWorker' in navigator && siteHosts.includes(location.hostname)) {
     navigator.serviceWorker.register('./offline.js').catch(() => {});
   }
   const {url, publishableKey} = window.QuestCubeConfig || {};

@@ -70,6 +70,15 @@ for (const dir of ['docs','public']) {
     }
   });
 }
+test('offline shell registration stays scoped to the deployed QuestCube sites',()=>{
+  for (const hostname of ['fraction61.github.io','questcube.cn','www.questcube.cn','auth.questcube.cn','localhost']) {
+    const calls = [];
+    const serviceWorker = {async register(path) { calls.push(path); }};
+    vm.runInNewContext(read('docs','account.js'), {navigator:{serviceWorker},location:{hostname},window:{}});
+    const expected = hostname === 'auth.questcube.cn' || hostname === 'localhost' ? [] : ['./offline.js'];
+    assert.deepEqual(calls, expected, hostname);
+  }
+});
 test('offline version matches every local script and stylesheet',()=>{
   const index = read('docs','index.html'), sw = read('docs','offline.js');
   for (const [,asset] of index.matchAll(/(?:href|src)="([^"]+)"/g)) {
